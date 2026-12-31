@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow", "pillow-heif"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Make the evidence image: mark the camera position, heading wedge and key features on satellite imagery, with street-view comparison panels below.
 
@@ -37,7 +40,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).parent))
 import geo  # noqa: E402
-from baidu_pano import _font  # noqa: E402
+from _font import _font  # noqa: E402
 from tiles import Mosaic  # noqa: E402
 
 

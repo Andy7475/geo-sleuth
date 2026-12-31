@@ -3,5 +3,6 @@ __pycache__/
 .DS_Store
 *.pyc
 board.json
+evidence.jpg
 intake/
 rev/

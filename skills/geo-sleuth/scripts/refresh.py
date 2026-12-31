@@ -16,7 +16,7 @@ cn/plates and cn/area_codes resolve place names against cn/admin, so refresh cn/
 from __future__ import annotations
 
 import argparse
-from _net import curl_args, PROXY_HELP
+from _net import curl_args, PROXY_HELP, check_url
 import html as H
 import json
 import os
@@ -427,9 +427,9 @@ AREA_META = {"kind": "area-code", "normalize": {"digits_only": True, "ensure_pre
 # ---------------------------------------------------------------- fetch / write
 
 def _fetch(url: str, proxy: str | None) -> str:
-    cmd = ["curl", "-q", "-s", "-m", "90", "-A", UA, "-L"]
+    cmd = ["curl", "-q", "-s", "-m", "90", "-A", UA]
     cmd += curl_args(proxy)
-    r = subprocess.run(cmd + [url], capture_output=True)
+    r = subprocess.run(cmd + [check_url(url)], capture_output=True)
     if r.returncode != 0 or len(r.stdout) < 1000:
         sys.exit(f"fetch failed: {url} (check service availability with doctor.py --network)")
     return r.stdout.decode("utf-8", "replace")

@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow", "numpy", "torch", "transformers", "socksio", "pysocks", "requests"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Find a class of target on satellite imagery (running tracks, stadiums, factory buildings, silos, dams, bridges, open-pit mines, solar farms, greenhouses, ports):
 split an area into a grid, score each cell with CLIP zero-shot and sort; you look only at the top 20–30 instead of paging through dozens of contact-sheet pages.
@@ -12,7 +15,7 @@ split an area into a grid, score each cell with CLIP zero-shot and sort; you loo
 
 The score is an ordering by "how alike", not a verdict: you still have to look at the thumbnails of the top few, then check them against the bearing and shape in the photo.
 Cells that are almost a single color (Google placeholder, no imagery) are marked blank and scored 0.
---seeds pois.json: cells near seed points (school, factory POIs) get a bonus; OSM in China maps few running tracks, but 360/Baidu POIs list schools very completely (poi.py).
+--seeds pois.json: cells near seed points (school, factory POIs) get a bonus; where OSM maps few running tracks, schools found with poi.py or osm.py still mark likely places.
 
 Examples:
   sat_scan.py grid --bbox <s,w,n,e> --zoom 17 --cell 320 --preset track --top 30 --out ranked.json --sheet top.jpg --heat heat.jpg
@@ -43,6 +46,7 @@ import geo  # noqa: E402
 import tiles  # noqa: E402
 
 CLIP_ID = "openai/clip-vit-base-patch32"
+CLIP_REVISION = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"      # pinned commit: a later push to the model repository is never picked up
 NEG_COMMON = ["a satellite image of residential buildings and streets", "a satellite image of a road intersection",
               "a satellite image of farmland", "a satellite image of a river", "a satellite image of a parking lot",
               "a satellite image of forest", "a satellite image of a highway", "a satellite image of bare ground"]
@@ -125,8 +129,8 @@ class Scorer:
         self.dev = torch_device(torch)
         t0 = time.time()
         try:
-            tok = CLIPTokenizer.from_pretrained(CLIP_ID)
-            self.model = CLIPModel.from_pretrained(CLIP_ID).to(self.dev).eval()
+            tok = CLIPTokenizer.from_pretrained(CLIP_ID, revision=CLIP_REVISION)
+            self.model = CLIPModel.from_pretrained(CLIP_ID, revision=CLIP_REVISION, weights_only=True).to(self.dev).eval()
         except Exception as e:  # noqa: BLE001
             sys.exit(f"failed to load CLIP: {str(e)[:300]}\ncheck disk space, model availability and `doctor.py --network`.")
         self.torch = torch
@@ -167,7 +171,7 @@ def _blank(im: Image.Image) -> bool:
 
 
 def _sheet(rows: list[dict], ims: list[Image.Image], out: Path, cols: int, size: int) -> list[Path]:
-    from baidu_pano import _font
+    from _font import _font
     f = _font(14)
     per = cols * cols
     pages = []

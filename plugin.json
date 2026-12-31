@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "geo-sleuth",
-  "description": "Find where a photo was taken: OpenStreetMap geometry, elevation skylines, satellite imagery and street view, reported as coordinates, an error radius and evidence images.",
+  "description": "Find where a photo was taken: OpenStreetMap geometry, elevation skylines, satellite imagery and street view, reported as coordinates, an error radius and evidence images. Hardened UK/Europe/US edition: photos stay on your computer unless you agree to an upload.",
   "author": {
     "name": "Oldcircle",
     "url": "https://github.com/Oldcircle"
   },
-  "homepage": "https://github.com/Oldcircle/geo-sleuth",
-  "repository": "https://github.com/Oldcircle/geo-sleuth",
+  "homepage": "https://github.com/Andy7475/geo-sleuth",
+  "repository": "https://github.com/Andy7475/geo-sleuth",
   "license": "MIT",
   "keywords": [
     "geolocation",

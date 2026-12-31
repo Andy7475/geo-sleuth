@@ -21,13 +21,10 @@ import match
 
 class RendererOverlayTests(unittest.TestCase):
     def test_each_renderer_owns_its_overlay_and_plain_images_have_none(self):
-        import baidu_pano
         import gsv
         box = (.8, 0., 1., .1)
         self.assertIsNone(match._overlay(None))
         self.assertIsNone(match._overlay('gsv'))
-        with patch.object(baidu_pano, 'LOGO_BOX', box):
-            self.assertEqual(match._overlay('baidu'), box)
         with patch.object(gsv, 'LOGO_BOX', box, create=True):
             self.assertEqual(match._overlay('gsv'), box)
 
@@ -75,7 +72,7 @@ class SiftTests(unittest.TestCase):
         a[718:768, :120] = cv2.resize(rng.integers(0, 256, (25, 60), np.uint8), (120, 50), interpolation=cv2.INTER_CUBIC)
         im = Image.fromarray(a)
         self.assertGreaterEqual(match.sift_inliers(im, im)[0], 15)
-        self.assertEqual(match.sift_inliers(im, im, skip_b=match._overlay("baidu")), (0, 0))
+        self.assertEqual(match.sift_inliers(im, im, skip_b=(0., .9, .15, 1.)), (0, 0))
 
     def test_blank_images_have_no_match(self):
         im = Image.new("RGB", (640, 480), "gray")

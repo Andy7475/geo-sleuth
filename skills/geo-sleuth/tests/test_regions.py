@@ -54,7 +54,7 @@ class BundledPacks(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_poi_default_sources_come_from_the_pack_that_claims_the_script(self):
-        for keyword, sources in (("万科城", "so,osm,sug"), ("東京タワー", "so,osm,sug"), ("Starbucks", None), ("서울역", None)):
+        for keyword, sources in (("万科城", "osm,photon"), ("東京タワー", "osm,photon"), ("Starbucks", None), ("서울역", None)):
             self.assertEqual((regions.poi_for_script(keyword) or {}).get("sources"), sources, keyword)
         from unittest.mock import patch
         with patch.object(regions, "packs", return_value={}):
@@ -259,7 +259,7 @@ class FixturePack(unittest.TestCase):
         self.assertNotIn("Porta", b["candidates"])
         run("board.py", "--board", str(board), "add", "A区", "B区", "--level", "district", env=self.env)
         out = run("board.py", "--board", str(board), "next", env=self.env).stdout
-        self.assertIn("baidu_pano.py sample", out)
+        self.assertIn("Google Street View has almost no coverage in mainland China", out)
         run("board.py", "--board", str(board), "country", "none", env=self.env)
         out = run("board.py", "--board", str(board), "next", env=self.env).stdout
         self.assertIn("gsv.py sheet", out)
@@ -592,7 +592,7 @@ class SameNamesAndPoi(unittest.TestCase):
         def fake_osm(kw, city, n, proxy, country):
             seen["country"] = country
             return []
-        with patch.object(poi, "search_osm", fake_osm), patch.object(poi, "search_so", side_effect=AssertionError("360 used")), \
+        with patch.object(poi, "search_osm", fake_osm), patch.object(poi, "search_photon", side_effect=AssertionError("photon used")), \
                 patch.object(sys, "argv", ["poi.py", "Connaught Place", "--region", "in"]):
             poi.main()
         self.assertEqual(seen["country"], "in")

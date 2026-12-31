@@ -250,3 +250,36 @@ def write_working_copy(path: Path | str, out: Path | str) -> dict | None:
     up.save(out, format="PNG", exif=exif, **extra)
     return {"original": str(path), "working": str(out), "reason": why, "format": im.format,
             "original_size": list(im.size), "working_size": list(up.size)}
+
+
+UPLOAD_MAX_SIDE = 2000
+
+
+def write_upload_copy(path: Path | str, out: Path | str) -> Path:
+    """The only form in which a photo leaves this computer: pixels redrawn into a new upright JPEG, at most
+    UPLOAD_MAX_SIDE px, with no EXIF, GPS, XMP, comment, colour profile, thumbnail or original file name.
+    Raises ImageReadError for unreadable files."""
+    im = upright(open_image(path))
+    if "A" in im.getbands() or im.mode == "P":
+        im = im.convert("RGBA")
+        flat = Image.new("RGB", im.size, "white")
+        flat.paste(im, mask=im.getchannel("A"))
+        im = flat
+    im = im.convert("RGB")
+    im.thumbnail((UPLOAD_MAX_SIDE, UPLOAD_MAX_SIDE), Image.LANCZOS)
+    clean = Image.new("RGB", im.size)
+    clean.paste(im)                             # a new image has an empty .info, so nothing can be carried over on save
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    clean.save(out, format="JPEG", quality=92)
+    return out
+
+
+def untrusted(text, limit: int = 200) -> str:
+    """Text from a photo or a web page, made safe to put in a Markdown report: one line, no control or invisible
+    characters, no markup that could close a table cell, a code span or a heading."""
+    t = "".join(" " if c.isspace() else c for c in str(text or "") if c.isspace() or c.isprintable())
+    t = " ".join(t.split())
+    for a, b in (("`", "'"), ("|", "/"), ("<", "("), (">", ")"), ("[", "("), ("]", ")"), ("#", " ")):
+        t = t.replace(a, b)
+    return t[:limit]

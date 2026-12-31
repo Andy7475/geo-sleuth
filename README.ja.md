@@ -1,3 +1,6 @@
+> [!WARNING]
+> このフォークでは本翻訳を更新していません。以下は元のプロジェクト（Baidu と Yandex に画像を送信）の説明です。英語版 README を参照してください。 (Not updated for this fork; see [README.md](README.md).)
+
 <div align="center">
 
 # 🧭 geo-sleuth
@@ -40,7 +43,7 @@
 ## クイックスタート
 
 ```bash
-npx skills add Oldcircle/geo-sleuth
+npx skills add Andy7475/geo-sleuth
 ```
 
 プロンプトが表示されたら、使用するエージェントを選んでください。DeepSeek Harness を使う場合は、[共有ディレクトリにインストールするコマンド](#deepseek-harness)を実行してください。あとはエージェントに写真を渡して、次のように伝えます。
@@ -211,13 +214,13 @@ geo-sleuth は標準的な [Agent Skill](https://agentskills.io) です。`SKILL
 **6 つのエージェントに、ユーザー全体で、1 つのコマンドで：**
 
 ```bash
-npx skills add Oldcircle/geo-sleuth -g -a claude-code -a codex -a cursor -a gemini-cli -a opencode -a github-copilot -y
+npx skills add Andy7475/geo-sleuth -g -a claude-code -a codex -a cursor -a gemini-cli -a opencode -a github-copilot -y
 ```
 
 **Claude Code のプラグインマーケットプレイス：**
 
 ```text
-/plugin marketplace add Oldcircle/geo-sleuth
+/plugin marketplace add Andy7475/geo-sleuth
 /plugin install geo-sleuth@geo-sleuth
 ```
 
@@ -228,7 +231,7 @@ npx skills add Oldcircle/geo-sleuth -g -a claude-code -a codex -a cursor -a gemi
 DeepSeek Harness で開くプロジェクトのルートディレクトリで実行します。
 
 ```bash
-npx skills add Oldcircle/geo-sleuth --skill geo-sleuth --agent universal --yes
+npx skills add Andy7475/geo-sleuth --skill geo-sleuth --agent universal --yes
 ```
 
 DeepSeek Harness は `.agents/skills/geo-sleuth/` からスキルを検出します。すべてのプロジェクトで使うには `--global` を追加し、`~/.agents/skills/geo-sleuth/` にインストールします。Harness のセッションでは `/geo-sleuth` で呼び出せます。
@@ -236,7 +239,7 @@ DeepSeek Harness は `.agents/skills/geo-sleuth/` からスキルを検出しま
 ### 手動インストール
 
 ```bash
-git clone https://github.com/Oldcircle/geo-sleuth
+git clone https://github.com/Andy7475/geo-sleuth
 mkdir -p ~/.agents/skills ~/.claude/skills
 cp -r geo-sleuth/skills/geo-sleuth ~/.agents/skills/
 ln -s ~/.agents/skills/geo-sleuth ~/.claude/skills/geo-sleuth     # Claude Code
@@ -341,10 +344,10 @@ Python 3.10 以上、[`uv`](https://docs.astral.sh/uv/)、`curl`、そしてシ�
 画像の逆検索には **Google Chrome または Playwright Chromium** が必要です。スクリプトはまず Chrome を試し、自動的に Chromium にフォールバックします。どちらもインストールされていない場合：
 
 ```bash
-uvx playwright install chromium
+uvx --from playwright==1.66.0 playwright install chromium
 ```
 
-Linux ではブラウザーのシステムライブラリも必要になる場合があります：`uvx playwright install --with-deps chromium`。[Playwright のブラウザーセットアップガイド](https://playwright.dev/python/docs/browsers)をご覧ください。Playwright をアップグレードした後、ブラウザーの実行ファイルが見つからないと表示された場合は、インストーラーを再実行してください。
+Linux ではブラウザーのシステムライブラリも必要になる場合があります：`uvx --from playwright==1.66.0 playwright install --with-deps chromium`。[Playwright のブラウザーセットアップガイド](https://playwright.dev/python/docs/browsers)をご覧ください。Playwright をアップグレードした後、ブラウザーの実行ファイルが見つからないと表示された場合は、インストーラーを再実行してください。
 
 `match.py` と `sat_scan.py` は、インストールされている torch が対応していれば CUDA で、次に MPS、次に CPU でモデルを実行し、選んだデバイスを出力します（`model ... ready (cuda, ...)`）。`GEO_DEVICE=cpu|cuda|mps` で強制的に指定できます。Windows では、デフォルトの `uv run` でインストールされるのは CPU 専用の torch です。NVIDIA GPU を使うには、ドライバーが対応する CUDA ビルドを追加してください（`nvidia-smi` で対応する CUDA の最高バージョンを確認できます。`cu126` は CUDA 12.6 です）：
 

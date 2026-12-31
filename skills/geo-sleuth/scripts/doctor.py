@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["playwright"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Check geo-sleuth setup without uploading photos or downloading ML models.
 
@@ -28,15 +31,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from _browser import launch_browser
-from _net import PROXY_HELP, curl_args, resolve_proxy
+from _net import PROXY_HELP, curl_args, resolve_proxy, check_url
 import regions
 
 SERVICES = {
-    "Baidu image search": "https://graph.baidu.com/pcpage/index?tpl_from=pc",
-    "Baidu panoramas": "https://mapsv0.bdimg.com/?qt=qsdata&x=0&y=0",
-    "Yandex Images": "https://yandex.com/images/",
+    "Bing Images": "https://www.bing.com/images",
+    "Qwant": "https://www.qwant.com/",
+    "Mojeek": "https://www.mojeek.com/",
+    "Nominatim": "https://nominatim.openstreetmap.org/status",
+    "Photon": "https://photon.komoot.io/api/?q=London&limit=1",
     "Google satellite tiles": "https://mt1.google.com/vt/lyrs=s&x=0&y=0&z=0",
-    "Overpass": "https://overpass-api.de/api/status",
+    "Overpass (UK and Ireland)": "https://overpass.atownsend.org.uk/api/status",
+    "Overpass (Germany)": "https://overpass-api.de/api/status",
+    "Overpass (Austria)": "https://overpass.private.coffee/api/status",
     "Elevation tiles": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/0/0/0.png",
     "Hugging Face": "https://huggingface.co/",
 }
@@ -56,8 +63,8 @@ def probe(item: tuple[str, str], proxy: str | None) -> dict:
     name, url = item
     try:
         result = subprocess.run(
-            ["curl", "-q", "-sSL", "--max-time", "12", *curl_args(proxy),
-             "-A", "geo-sleuth-doctor/1.0", "-o", os.devnull, "-w", "%{http_code}", url],
+            ["curl", "-q", "-sS", "--max-time", "12", *curl_args(proxy),
+             "-A", "geo-sleuth-doctor/1.0", "-o", os.devnull, "-w", "%{http_code}", check_url(url)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         code = result.stdout.strip()
         if result.returncode:
@@ -78,7 +85,7 @@ def street_view_check(proxy: str | None) -> dict:
         result = subprocess.run(
             ["curl", "-q", "-sS", "--max-time", "12", *curl_args(proxy), "-X", "POST",
              "-H", "content-type: application/json+protobuf", "-H", "x-user-agent: grpc-web-javascript/0.1",
-             "--data", query, url],
+             "--data", query, check_url(url)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return check(name, "FAIL", "Probe could not complete within its time limit.", "Check curl and network access, then retry.")
@@ -107,7 +114,7 @@ async def browser_check(proxy: str | None) -> dict:
                 await browser.close()
     except Exception as exc:
         return check("Reverse-search browser", "WARN", str(exc),
-                     "Install Chrome or run `uvx playwright install chromium`. Until then, use intake.py --no-rev.")
+                     "Install Chrome or run `uvx --from playwright==1.66.0 playwright install chromium`. Until then, image search and revimg.py --query are unavailable; everything else works.")
 
 
 def diagnose(network: bool, proxy: str | None) -> dict:

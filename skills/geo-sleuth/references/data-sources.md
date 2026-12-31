@@ -1,5 +1,20 @@
 # Scripts, data sources and coordinate systems
 
+
+## What leaves this computer, and where it goes
+
+The scripts can contact only the hosts in `scripts/_net.py` (`ALLOWED_HOSTS`, and `BROWSER_DOMAINS` for the search browser); any other host is refused.
+
+| What is sent | To | When |
+|---|---|---|
+| The photo or crops, as a new JPEG without metadata or file name | Microsoft Bing (US) | Only with `--allow-upload` |
+| Search words | Mojeek (UK), Qwant (France), Bing (US) | `revimg.py --query` |
+| Place names | Nominatim (UK), Photon (Germany) | `poi.py` |
+| Search areas and place names | Overpass: `overpass.atownsend.org.uk` (UK) first when the area is inside Britain and Ireland; otherwise `overpass-api.de` (Germany), `overpass.private.coffee` (Austria) | `osm.py`, `gazetteer.py`, `board.py children` / `urban` |
+| Map tile numbers or coordinates of candidate places | Google, Esri, Amazon (US) | `tiles.py`, `sat_scan.py`, `gsv.py`, `terrain.py` |
+| Nothing about the photo (model download) | Hugging Face (US) | First run of `match.py`, `sat_scan.py` |
+| Nothing about the photo (packages) | PyPI (US) | First run of each script |
+
 ## Script overview (`scripts/`)
 
 | Script | What it does |
@@ -7,18 +22,17 @@
 | `doctor.py` | Environment checks, browser launch, optional endpoint probes; English fixes and JSON output |
 | `exif.py` | GPS, capture time, equivalent focal length, camera heading |
 | `imgprep.py` | zoom (enlarge to read text) / edges (four edges, four corners) / variants (image-search variants) / grid (split into tiles) / `piers` (brightness profile along a given row to find pixel columns of evenly spaced structures; outputs a check image) |
-| `revimg.py` | Baidu image search + Yandex reverse image search; `--query` Chinese keyword search (Bing China, Baidu/Sogou Images) |
+| `revimg.py` | Bing reverse image search, only with `--allow-upload`; `--query` keyword search (Mojeek, Qwant Images, Bing) |
 | `geo.py` | Coordinate conversion, bearing and distance, camera geometry (`range --hfov a:b` distance range), `line` alignment line, `intersect` sight-line intersection, `frame` computes the frame and occlusion before excluding, `spacing` pixel columns of evenly spaced structures × known polyline → solve for camera position (optionally scored jointly with the skyline) |
-| `poi.py` | Place names, residential compound names, housing development names, shop names → candidate coordinates; `--region <cc>` picks the pack's sources (CN: 360 Maps + OSM Nominatim + Baidu suggestions), otherwise OSM; lists every same-name point |
+| `poi.py` | Place names, residential compound names, housing development names, shop names → candidate coordinates; `--region <cc>` keeps results inside the country; `--sources osm,photon` asks both services; lists every same-name point |
 | `sun.py` | Sun position, shadow-length ratio, `locate` location band, `when` time, `street` street orientation, `facing` heading from lit faces, `dish` satellite dish |
 | `osm.py` | Overpass: find / near (co-occurrence) / crossings (line-to-point) / route (route corridor) / intersect (crossings of two kinds of lines; bends are only labeled, `--rank-near` ranks) / street-scan (street-view geometry template) / geom (export geometry) |
 | `tiles.py` | Satellite tile mosaic, `mark` plots points + overlays GeoJSON lines + field-of-view wedge, `sheet` numbered thumbnails of candidate points |
-| `baidu_pano.py` | Baidu panoramas: near / info / scan / render / sheet (`--headings` to look around from one point, `--road` `--spread`) / sample (street view sampling of candidate cities) |
 | `gsv.py` | Google Street View (outside China): near / render / sheet / `targets` (panoramas around each target point, rendered facing it, for `match.py --items`), no key, official coverage only |
 | `pose.py` | Solve camera position from multiple points: lat/lon, height, heading, pitch, roll, field of view + error radius + per-point check; `check` scores discrete candidate camera positions; `project` projects map points back onto the photo |
 | `terrain.py` | Elevation: view (synthesized mountain view; `--overlay` overlays the skyline on the photo, `--roll`) / profile (skyline) / elev / `ridge` reads ridgeline pixel points from the photo / `scan` filters a whole region along infrastructure lines for "flat nearby + mountain present" points and clusters them / `fit` batch skyline scoring of candidate camera positions (optional infrastructure-distance constraint; outputs overlays of the top N) |
 | `evidence.py` | Evidence image: satellite image + camera-position wedge + comparison panels |
-| `intake.py` | Steps 0–3 in one command: exif + edge crops + variants + OCR + Baidu/Yandex reverse image search in parallel; outputs intake.md (tiered vote count, possible place names) |
+| `intake.py` | Steps 0–3 in one command: exif + edge crops + variants + OCR on this computer; Bing reverse image search only with `--allow-upload`; outputs intake.md |
 | `ocr.py` | Reads text in the photo (Apple Vision, falls back to RapidOCR): full image + zoomed + tiles, merged; text read only after zooming is marked in `pass` |
 | `clues.py` | Lookup tables: country calling codes, driving side, overseas territories (`data/`); plates, area codes, admin hierarchy and other country tables from region packs (`--country`) |
 | `regions.py` | Region packs: `list`, `show <cc>` (lookups, services, tips, clue index with line numbers), `lint` (pack contract) |
@@ -56,53 +70,33 @@ In China the same point differs by several hundred meters between WGS84 and GCJ-
 
 ## Street view and ground-level imagery
 
-### Baidu panoramas (main source in China)
-
-The endpoints are all at `https://mapsv0.bdimg.com/`, need no key, and must be accessed directly:
-
-| Purpose | Parameters |
-|---|---|
-| Nearest panorama to a point | `?qt=qsdata&x=<bdmc x>&y=<bdmc y>` |
-| Panorama info (date, location, all points along the road, historical versions) | `?qt=sdata&sid=<panoid>` |
-| Render a perspective view by heading | `?qt=pr3d&panoid=<id>&heading=<compass angle>&pitch=<pitch>&fovy=<vertical FOV>&width=<≤1024>&height=<>` |
-
-- heading is a compass bearing, 0 = due north, clockwise; a width over 1024 returns 404.
-- Covers urban arterial roads and many roads inside industrial zones; almost nothing inside residential compounds. Captures are mostly from 2017–2019, so new buildings aren't visible.
-- Place search on map.baidu.com triggers a captcha; don't try to get around it; use `poi.py` for place names.
-
 ### Other
 
 | Source | Use | Known issues |
 |---|---|---|
 | Google Street View | Street view outside China, with historical dates; `gsv.py` | Almost none in China; user-uploaded panoramas are filtered because perspective rendering fails. `targets` uses the undocumented z17 coverage layer (`/maps/photometa/ac/v1`); failures are reported and not cached. The layer is incomplete: empty coverage is not evidence against a target; check with `near` |
 | Mapillary, KartaView | Crowdsourced street view, rural roads outside China | Almost none in China |
-| Tencent Street View | Backup in China | API not yet investigated |
 | Map POI photos, hotel/scenic-area photos online, tourist photos | Compare skylines and building shapes when there's no street view | Shooting angle can't be controlled |
 
 ## Search
 
 | Source | Good at | How to use |
 |---|---|---|
-| Baidu image search | Chinese web pages, Weibo, Baijiahao, e-commerce, scenic areas; gives "图中可能是…" ("the image may show…") | `revimg.py` |
-| Yandex Images | Buildings, street view, foreign content; gives tags and source sites | `revimg.py` |
-| Google Lens | Recognizing "what this is" (species, car models, statues, attractions), often stronger than Baidu and Yandex | Requests from a server's egress IP get challenged for verification; when you have a browser-control tool, use it in the user's browser; the AI Overview will confidently report a place name based on similar images |
-| Bing China, Baidu Images, Sogou Images | Chinese-keyword web and image search | `revimg.py --query`; Baidu web search pops up a verification challenge, not used |
-| Douyin, Xiaohongshu, Weibo | Influencer check-in spots, scenic areas' official accounts, same-city content | Web search or user assistance |
-| Development photo albums on real-estate sites (Anjuke, Fang.com, Loupan.com, etc.) | New housing developments, commercial complexes; albums include signboards | Web search the development name |
-| Travel review sites (Tripadvisor, Ctrip) | User photos of statues, parks, attractions | Web search |
-| Stock photo libraries (VCG, Getty, Alamy) | Captions carry exact place names and dates | Web search |
+| Bing Visual Search (US) | Buildings, landmarks, products; similar images with source sites. Bing states that uploads may be used to improve its image processing | `revimg.py --allow-upload`, after the user agrees |
+| Google Lens | Recognizing "what this is" (species, car models, statues, attractions), often the strongest engine | Requests from a server's egress IP get challenged for verification; when you have a browser-control tool, use it in the user's browser; the AI Overview will confidently report a place name based on similar images |
+| Mojeek (UK), Qwant Images (France), Bing (US) | Keyword web and image search; Mojeek refuses some networks as automated | `revimg.py --query` |
+| Development photo albums on real-estate sites (Rightmove, Zoopla, Idealista, Zillow and local equivalents) | New housing developments, commercial complexes; albums include signboards | Web search the development name |
+| Travel review sites (Tripadvisor and similar) | User photos of statues, parks, attractions | Web search |
+| Stock photo libraries (Getty, Alamy) | Captions carry exact place names and dates | Web search |
 | Local government and local media websites | Check the names and sizes of scenic areas, towers, statues | Web search |
 
-## Place name → coordinates (China)
+## Place name → coordinates
 
 | Source | Notes |
 |---|---|
-| 360 Maps search `restapi.map.so.com/newapi` | No key; good coverage of residential compounds, housing developments, shops and organizations, with address and district; coordinates are GCJ-02 (`poi.py` already converts to WGS84); without a city it returns a list of cities nationwide that have same-name results |
-| OpenStreetMap Nominatim | Named residential compounds, parks, roads; WGS84 |
-| Baidu Maps search suggestions `map.baidu.com/su` | No key; only "city + district + name", no coordinates |
-| Baidu Maps place search, Tencent and Amap APIs | Baidu needs a captcha, Tencent and Amap need keys; not used |
+| OpenStreetMap Nominatim (UK) | Named places, estates, parks, roads, addresses; WGS84. Default |
+| Photon by komoot (Germany) | Same data, more tolerant of spelling; `poi.py --sources osm,photon` |
 
-## Place name → coordinates (outside China)
 
 - `poi.py "<address or place name>" --sources osm --country <two-letter country code>` (Nominatim, WGS84). When a street address isn't found, drop the house number and search only the street + district name.
 

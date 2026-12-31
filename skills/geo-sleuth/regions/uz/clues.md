@@ -61,9 +61,9 @@ Entries use the shared format (`references/clues/README.md`). Only clues whose "
 
 ## Coverage
 
-### Yandex panoramas, not Google Street View, for comparison
+### Street-level comparison images are scarce
 - Look for: nothing in the photo; this is about what you compare it with
-- Points to: Yandex Maps published street panoramas of most of Tashkent, Samarkand, Bukhara, Khiva and Nukus in December 2019 (more than 73,000 panoramas), and re-shot Tashkent in 2026 (about 130,000 panoramas over 3,400 km of streets). No core script reads Yandex panoramas, so check `gsv.py` first and open Yandex panoramas by hand for these cities
+- Points to: the main street-panorama coverage of Uzbek cities is on a Russian service, which this edition doesn't use. Check `gsv.py near` first, then compare with satellite imagery, `terrain.py view` ridgelines or photos on Wikimedia Commons
 - Strength: — (a search-planning note, not a clue)
-- Counterexamples: Google Street View coverage of Uzbekistan could not be confirmed when this pack was written, so `gsv.py` may return nothing; outside these five cities, compare with satellite imagery or `terrain.py view` ridgelines instead
+- Counterexamples: Google Street View coverage of Uzbekistan could not be confirmed when this pack was written, so an empty `gsv.py` reply proves nothing
 - Sources: Fergana Agency, "Uzbek city panoramas now available on Yandex Maps", https://en.fergana.agency/news/113393/; Kun.uz, "Панорамы Узбекистана появились на Яндекс.Картах" (13 December 2019), https://kun.uz/ru/news/2019/12/13/panoramy-uzbekistana-poyavilis-na-yandekskartax; UzDaily, "Yandex Maps updates street panoramas of Tashkent", https://www.uzdaily.uz/en/yandex-maps-updates-street-panoramas-of-tashkent/

@@ -1,17 +1,17 @@
 {
   "name": "geo-sleuth",
   "owner": {
-    "name": "Oldcircle",
-    "url": "https://github.com/Oldcircle"
+    "name": "Andy7475",
+    "url": "https://github.com/Andy7475"
   },
   "description": "Agent skill that finds where a photo was taken, with every step checked against real data.",
   "plugins": [
     {
       "name": "geo-sleuth",
       "source": "./",
-      "description": "Find where a photo was taken: OpenStreetMap geometry, elevation skylines, satellite imagery and street view, reported as coordinates, an error radius and evidence images.",
+      "description": "Find where a photo was taken: OpenStreetMap geometry, elevation skylines, satellite imagery and street view, reported as coordinates, an error radius and evidence images. Hardened UK/Europe/US edition: photos stay on your computer unless you agree to an upload.",
       "category": "research",
-      "homepage": "https://github.com/Oldcircle/geo-sleuth"
+      "homepage": "https://github.com/Andy7475/geo-sleuth"
     }
   ]
 }

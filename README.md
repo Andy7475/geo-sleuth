@@ -37,10 +37,14 @@
 
 ---
 
+> [!IMPORTANT]
+> **This is a hardened fork of [Oldcircle/geo-sleuth](https://github.com/Oldcircle/geo-sleuth) that uses only UK, European and US services.**
+> Photos stay on your computer unless you agree to a Bing image search. See [What this fork changes](#what-this-fork-changes).
+
 ## Quick start
 
 ```bash
-npx skills add Oldcircle/geo-sleuth
+npx skills add Andy7475/geo-sleuth
 ```
 
 Pick your agents when prompted. For DeepSeek Harness, use the [shared-directory install command](#deepseek-harness). Then hand your agent a photo and say:
@@ -48,6 +52,29 @@ Pick your agents when prompted. For DeepSeek Harness, use the [shared-directory 
 > find where this photo was taken
 
 On first use, ask the agent to run `doctor.py` from the installed skill’s `scripts/` folder and address any failed checks (see [Requirements and setup](#requirements-and-setup)). That is the whole interface. The agent reads `SKILL.md`, runs the scripts, and comes back with the camera position, the direction it was facing and a satellite evidence image. Prefer to copy the folder yourself? See [Installation](#installation).
+
+## What this fork changes
+
+| | Original | This fork |
+|---|---|---|
+| Reverse image search | Uploads to Baidu (China) and Yandex (Russia) by default | Off by default. With `--allow-upload`: Bing (US) only |
+| What is uploaded | The original file, or a copy with its GPS and camera data | A new JPEG: no metadata, no file name, at most 2000 px. `--crops-only` sends just a crop |
+| Keyword search | Bing China, Baidu, Sogou | Mojeek (UK), Qwant (France), Bing (US) |
+| Place search | 360 Maps, Baidu Maps, Nominatim | Nominatim (UK), Photon (Germany) |
+| Map data (Overpass) | Germany, Austria, Mail.ru (Russia) | UK server first for Britain and Ireland, then Germany, Austria |
+| Street view | Baidu, Google | Google (US) |
+| Network access | Any host | Only the hosts listed in [`_net.py`](skills/geo-sleuth/scripts/_net.py) |
+| Search browser | Sandbox off, automation hidden | Sandbox on, throwaway profile, can reach only the three search engines |
+| Dependencies and models | Latest version on each install | Pinned by hash in `.lock` files, models pinned to a commit |
+| Text from photos and pages | Copied into the report as is | Cleaned, and marked as untrusted |
+
+The full list of what is sent where is in [`references/data-sources.md`](skills/geo-sleuth/references/data-sources.md).
+
+**What you give up.** The accuracy figures, worked cases and videos below come from the original project, which used Baidu and Yandex. They have not been re-measured on this fork. Expect weaker results in mainland China and Russia, and fewer reverse-image hits overall.
+
+**What still has a Chinese origin.** On Windows and Linux, text reading uses RapidOCR with PaddleOCR models. They ship inside the pinned package and run on your computer. The bundled mainland China lookup tables are static files.
+
+**Updating the pins.** Change the `exclude-newer` date in each script's header, run `uv lock --script <script>` and the tests, then commit the `.lock` files. Pins don't update themselves, so do this for security fixes.
 
 ## Why geo-sleuth
 
@@ -211,13 +238,13 @@ geo-sleuth is a standard [Agent Skill](https://agentskills.io): one folder holdi
 **Six agents, user-wide, one command:**
 
 ```bash
-npx skills add Oldcircle/geo-sleuth -g -a claude-code -a codex -a cursor -a gemini-cli -a opencode -a github-copilot -y
+npx skills add Andy7475/geo-sleuth -g -a claude-code -a codex -a cursor -a gemini-cli -a opencode -a github-copilot -y
 ```
 
 **Claude Code plugin marketplace:**
 
 ```text
-/plugin marketplace add Oldcircle/geo-sleuth
+/plugin marketplace add Andy7475/geo-sleuth
 /plugin install geo-sleuth@geo-sleuth
 ```
 
@@ -228,7 +255,7 @@ The plugin tracks the latest commit of this repository; pull updates with `/plug
 Run this from the root of the project you open in DeepSeek Harness:
 
 ```bash
-npx skills add Oldcircle/geo-sleuth --skill geo-sleuth --agent universal --yes
+npx skills add Andy7475/geo-sleuth --skill geo-sleuth --agent universal --yes
 ```
 
 DeepSeek Harness discovers the installed skill at `.agents/skills/geo-sleuth/`. Add `--global` to install it at `~/.agents/skills/geo-sleuth/` for all projects. In a Harness session, use `/geo-sleuth` to invoke it.
@@ -236,7 +263,7 @@ DeepSeek Harness discovers the installed skill at `.agents/skills/geo-sleuth/`. 
 ### Manual installation
 
 ```bash
-git clone https://github.com/Oldcircle/geo-sleuth
+git clone https://github.com/Andy7475/geo-sleuth
 mkdir -p ~/.agents/skills ~/.claude/skills
 cp -r geo-sleuth/skills/geo-sleuth ~/.agents/skills/
 ln -s ~/.agents/skills/geo-sleuth ~/.claude/skills/geo-sleuth     # Claude Code
@@ -266,7 +293,7 @@ flowchart LR
   B --> C["board.py<br/>candidate board: clues, likelihood ratios, ranking, next step"]
   C --> D{"which branch?"}
   D --> E["sun.py · terrain.py · osm.py · pose.py<br/>shadows, skylines, OSM corridors, camera pose"]
-  D --> F["sat_scan.py · match.py · gsv.py · baidu_pano.py<br/>CLIP-ranked satellite tiles, DINOv2+SIFT street view"]
+  D --> F["sat_scan.py · match.py · gsv.py<br/>CLIP-ranked satellite tiles, DINOv2+SIFT street view"]
   E --> G["board.py check · report"]
   F --> G
   G --> H["evidence.py<br/>coordinates ± radius · evidence image · graded confidence"]
@@ -289,7 +316,7 @@ Twenty-odd scripts, one job each. The full table with data sources is in `skills
 | Environment checks, browser launch and optional network probes | `doctor.py` |
 | EXIF: GPS, capture time, equivalent focal length, heading | `exif.py` |
 | OCR on the whole image, zoomed crops and tiles (Apple Vision on macOS, RapidOCR elsewhere) | `ocr.py` |
-| Reverse image search on Baidu and Yandex, similar images tiled into a numbered sheet; keyword image search | `revimg.py` |
+| Bing reverse image search after you agree to the upload, similar images tiled into a numbered sheet; keyword search on Mojeek, Qwant and Bing | `revimg.py` |
 | Steps 0–3 in one command: metadata, edge crops, variants, OCR, reverse search → `intake.md` | `intake.py` |
 | Zoom crops, edge and corner crops, tiling, pixel columns of evenly spaced structures such as piers | `imgprep.py` |
 | Lookup tables: calling codes, driving side, dependent territories worldwide; plate prefixes, area codes and admin divisions from region packs | `clues.py` + `data/` + `regions/` |
@@ -301,7 +328,7 @@ Twenty-odd scripts, one job each. The full table with data sources is in `skills
 | OSM Overpass: feature co-occurrence, line-to-point, route corridors, line intersections, street grid templates | `osm.py` |
 | Satellite tile mosaics, markers, numbered thumbnail sheets | `tiles.py` |
 | CLIP zero-shot scoring of satellite grid cells or candidate points (tracks, factories, silos, dams…) | `sat_scan.py` |
-| Baidu panoramas / Google Street View: find points, render headings, thumbnail sheets, historical batches | `baidu_pano.py` `gsv.py` |
+| Google Street View: find points, scan an area, render headings, thumbnail sheets, historical captures, sample a town | `gsv.py` |
 | Rank candidate ground-level images against the photo: DINOv2 global similarity + SIFT inliers | `match.py` |
 | Elevation: synthetic mountain views, skyline overlays, profiles; linear feature × terrain scan, ridge extraction, batch skyline scoring | `terrain.py` |
 | Multi-point camera pose: lat/lon, height, heading, pitch, roll, with error radius | `pose.py` |
@@ -338,13 +365,13 @@ The method comes from breaking down 14 videos by online-geolocation creators, 22
 
 You need Python 3.10+, [`uv`](https://docs.astral.sh/uv/), `curl`, and an agent that can run shell commands. Each script declares its own dependencies; use `uv run`, which installs them on first use. Keep the complete skill folder, including `data/` and the helper modules in `scripts/`.
 
-Reverse image search requires **Google Chrome or Playwright Chromium**. The scripts try Chrome first and automatically fall back to Chromium. If neither is installed:
+Image search requires **Google Chrome or Playwright Chromium**. The scripts try Chrome first and automatically fall back to Chromium. If neither is installed:
 
 ```bash
-uvx playwright install chromium
+uvx --from playwright==1.66.0 playwright install chromium
 ```
 
-Linux may also need browser system libraries: `uvx playwright install --with-deps chromium`. See the [Playwright browser setup guide](https://playwright.dev/python/docs/browsers). After a Playwright upgrade, rerun the installer if it reports a missing browser executable.
+Linux may also need browser system libraries: `uvx --from playwright==1.66.0 playwright install --with-deps chromium`. See the [Playwright browser setup guide](https://playwright.dev/python/docs/browsers). After a Playwright upgrade, rerun the installer if it reports a missing browser executable.
 
 `match.py` and `sat_scan.py` run their models on CUDA when the installed torch supports it, then MPS, then CPU, and print the device they picked (`model ... ready (cuda, ...)`). `GEO_DEVICE=cpu|cuda|mps` forces one. On Windows the default `uv run` install is a CPU-only torch; to use an NVIDIA GPU, add a CUDA build that your driver supports (`nvidia-smi` shows the highest CUDA version; `cu126` is CUDA 12.6):
 
@@ -353,6 +380,8 @@ uv run --find-links https://download.pytorch.org/whl/cu126/torch/ skills/geo-sle
 ```
 
 The option adds torch builds only, so every other package still comes from PyPI. The first run downloads about 2.4 GB.
+
+This step has not been tested with this fork's pins: the CUDA builds carry no upload date, so uv will probably ignore them until you remove `exclude-newer` from the script and delete its `.lock` file, which gives up pinning for that script. Running on the CPU needs no change.
 
 From a clone of this repository, run these commands (also work in PowerShell):
 
@@ -366,17 +395,17 @@ For an installed skill, use its actual `scripts/doctor.py` path, or ask your age
 To check the local processing pipeline on your own image before using online search:
 
 ```bash
-uv run skills/geo-sleuth/scripts/intake.py photo.jpg --out-dir intake --no-rev
+uv run skills/geo-sleuth/scripts/intake.py photo.jpg --out-dir intake
 ```
 
-Open `intake/intake.md`, then inspect the listed crops and OCR output. This checks metadata, image preparation and OCR; it does not perform reverse image search. Omit `--no-rev` for the full intake. On macOS OCR prefers Apple Vision; other systems use RapidOCR, also available as a fallback. `match.py` and `sat_scan.py` install ML packages and download model weights on first use; allow extra time and disk space. uv and model downloads still need network access even when a particular processing step works locally.
+Open `intake/intake.md`, then inspect the listed crops and OCR output. This checks metadata, image preparation and OCR; it does not perform reverse image search. Add `--allow-upload` to also send the photo to Bing, or `--box x0,y0,x1,y1 --allow-upload --crops-only` to send just a crop. On macOS OCR prefers Apple Vision; other systems use RapidOCR, also available as a fallback. `match.py` and `sat_scan.py` install ML packages and download model weights on first use; allow extra time and disk space. uv and model downloads still need network access even when a particular processing step works locally.
 
 ### Troubleshooting
 
 | Symptom | Next step |
 |---|---|
 | `uv` or `curl` not found | Install the missing command, reopen the terminal, rerun doctor. |
-| Browser launch fails | Install Chrome or Playwright Chromium; inspect the doctor's error. Use `intake.py --no-rev` for local processing meanwhile. |
+| Browser launch fails | Install Chrome or Playwright Chromium; inspect the doctor's error. The browser needs its sandbox: run as a normal user, not root. Everything except image search works without it. |
 | HTTP 403/429 or CAPTCHA | Inspect the saved screenshot; retry later or use a supported manual browser workflow. |
 | A service times out | Run `doctor.py --network`; check the service and your connection. |
 | A model fails to load | Check disk space, the download error and Hugging Face reachability. First-run downloads can be slow. |
@@ -388,7 +417,6 @@ Language: maintained instructions, CLI help, errors, generated report headings a
 ## Roadmap
 
 - [ ] Operator-level test on synthetic terrain cases for `terrain.py scan / fit`
-- [ ] Google Lens as a third reverse-search engine
 - [ ] CI on Linux and Windows
 - [ ] A public blind-test set of unseen photos with an end-to-end accuracy number
 

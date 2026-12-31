@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Download satellite tiles, stitch them into one large image (mosaic), and mark points on it.
 
@@ -22,7 +25,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
-from _net import curl_args, PROXY_HELP
+from _net import curl_args, PROXY_HELP, check_url
 import json
 import os
 import re
@@ -45,7 +48,7 @@ SOURCES = {
 def _get(url: str, path: Path, proxy: str | None) -> bool:
     if path.exists() and path.stat().st_size > 1000:
         return True
-    cmd = ["curl", "-q", "-s", "-m", "60", "-o", str(path), url]
+    cmd = ["curl", "-q", "-s", "-m", "60", "-o", str(path), check_url(url)]
     cmd += curl_args(proxy)
     subprocess.run(cmd, check=False)
     return path.exists() and path.stat().st_size > 1000

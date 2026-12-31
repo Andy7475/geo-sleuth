@@ -42,7 +42,7 @@ Examples (江苏省 = Jiangsu Province, 长江 = Yangtze River):
 from __future__ import annotations
 
 import argparse
-from _net import curl_args, resolve_proxy, PROXY_HELP
+from _net import curl_args, resolve_proxy, PROXY_HELP, check_url
 import hashlib
 import json
 import math
@@ -63,10 +63,12 @@ import regions  # noqa: E402
 ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
+# UK server that holds Britain and Ireland only: asked first, and only for queries whose every box or point lies inside its data
+UK_ENDPOINT = "https://overpass.atownsend.org.uk/api/interpreter"
+UK_BOXES = [(49.85, -6.5, 61.0, -1.0), (50.5, -10.8, 61.0, 1.0), (51.05, -10.8, 61.0, 1.8)]   # s,w,n,e; kept clear of the French coast
 # overpass-api.de rejects curl's default User-Agent with HTTP 406; public instances ask clients to identify themselves
-UA = "geo-sleuth (+https://github.com/Oldcircle/geo-sleuth)"
+UA = "geo-sleuth (+https://github.com/Andy7475/geo-sleuth)"
 
 
 AREA_SET = re.compile(r"(\((?:area\[[^;]*\];)+\))->\.(\w+);")
@@ -74,7 +76,7 @@ AREA_SET = re.compile(r"(\((?:area\[[^;]*\];)+\))->\.(\w+);")
 
 def _post(ep: str, ql: str, proxy: str | None, timeout: int) -> tuple[dict | None, str]:
     """(reply, "") or (None, "HTTP 504: <what the server said>")."""
-    cmd = ["curl", "-q", "-s", "-m", str(timeout + 30), "-A", UA, "-w", "\n%{http_code}", "--data-urlencode", f"data={ql}", ep]
+    cmd = ["curl", "-q", "-s", "-m", str(timeout + 30), "-A", UA, "-w", "\n%{http_code}", "--data-urlencode", f"data={ql}", check_url(ep)]
     cmd += curl_args(proxy)
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     body, _, code = (r.stdout or "").rpartition("\n")
@@ -98,6 +100,25 @@ def _post(ep: str, ql: str, proxy: str | None, timeout: int) -> tuple[dict | Non
         text = " ".join(re.sub(r"<[^>]+>", " ", body).split())
         return None, f"HTTP {code}: {text[:160]}"
     return (data, "") if isinstance(data, dict) else (None, f"HTTP {code}: {str(data)[:160]}")
+
+
+_NUM = r"\s*(-?\d+(?:\.\d+)?)\s*"
+_BOX = re.compile(r"[(\[:]" + ",".join([_NUM] * 4) + r"[)\]]")
+_AROUND = re.compile(r"around(?:\.\w+)?:" + ",".join([_NUM] * 3) + r"\)")
+# A query that selects by area, polygon or object id may reach outside Britain and Ireland
+_NOT_LOCAL = re.compile(r"\barea\b|\bpoly:|map_to_area|\b(?:node|way|rel|relation|nwr)\(\s*(?:id:)?\s*\d+\s*[,)](?!\s*-?\d+\.)")
+
+
+def _uk_only(ql: str) -> bool:
+    """True when every box and point in the query lies inside the UK server's data."""
+    if _NOT_LOCAL.search(ql):
+        return False
+    boxes = [tuple(map(float, m)) for m in _BOX.findall(ql)]
+    for r, lat, lon in _AROUND.findall(ql):
+        dlat = float(r) / 111320
+        dlon = dlat / max(math.cos(math.radians(float(lat))), 0.1)
+        boxes.append((float(lat) - dlat, float(lon) - dlon, float(lat) + dlat, float(lon) + dlon))
+    return bool(boxes) and all(any(b[0] >= u[0] and b[1] >= u[1] and b[2] <= u[2] and b[3] <= u[3] for u in UK_BOXES) for b in boxes)
 
 
 def _area_empty(data: dict, ql: str) -> bool:
@@ -126,8 +147,9 @@ def run(ql: str, proxy: str | None, cache: Path, timeout: int = 180, rounds: int
         print("Rechecking an old empty area cache against the mirrors", file=sys.stderr)
     errs: dict[str, str] = {}
     empty_from = None
+    endpoints = [UK_ENDPOINT, *ENDPOINTS] if _uk_only(ql) else ENDPOINTS
     for rnd in range(rounds):
-        for ep in ENDPOINTS:
+        for ep in endpoints:
             if ep == empty_from:
                 continue
             data, err = _post(ep, ql, proxy, timeout)
@@ -137,6 +159,9 @@ def run(ql: str, proxy: str | None, cache: Path, timeout: int = 180, rounds: int
             remark = data.get("remark") or ""
             if remark and not data.get("elements"):       # runtime error / timeout / out of memory with nothing returned
                 errs[ep] = f"remark: {remark[:160]}"
+                continue
+            if ep == UK_ENDPOINT and not data.get("elements"):
+                errs[ep] = "empty result, checked on a worldwide server"
                 continue
             if _area_empty(data, ql) and empty_from is None:
                 empty_from, first_empty = ep, data
@@ -457,7 +482,7 @@ def cmd_along(args) -> dict:
     """Take a point every step meters along any linear feature (road, river, power line filtered by ref / name), optionally shifting all points to one side of the road.
     With --bbox, only points inside the box are kept (Overpass returns the whole length of any road that crosses the box).
 
-    For tiles.py sheet (satellite thumbnails scanning roadside factories, shops, fields) and gsv.py / baidu_pano.py sheet --points (street view scanning storefronts).
+    For tiles.py sheet (satellite thumbnails scanning roadside factories, shops, fields) and gsv.py sheet --points (street view scanning storefronts).
     """
     pre, sc = _scope(args)
     data = run(f"[out:json][timeout:180];{pre}way{args.line}{sc};out geom;", args.proxy, args.cache)

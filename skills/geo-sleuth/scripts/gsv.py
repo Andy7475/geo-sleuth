@@ -2,11 +2,14 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
-"""Google Street View (the main source outside China): find points, see dates and nearby points, render by heading, build comparison sheets. Usage mirrors baidu_pano.py.
+"""Google Street View: find points, scan an area, see dates and nearby points, render by heading, build comparison sheets.
 
 Uses the endpoints the Google Maps web page itself calls; no key needed.
-There is almost no Google Street View coverage in mainland China; for photos from mainland China use baidu_pano.py.
+There is almost no Google Street View coverage in mainland China; there, compare with satellite imagery and terrain.py instead.
 
 Examples:
   gsv.py near 35.6595,139.7005 --radius 50                   # nearest panorama point: id, coordinates, capture date, historical captures, address, nearby points
@@ -14,12 +17,14 @@ Examples:
   gsv.py sheet --at 35.6595,139.7005 --headings 0,60,120,180,240,300 --out around.jpg   # look around from a single point
   gsv.py sheet --ids ID1,ID2 --toward 35.6600,139.7010 --out s.jpg                     # every point faces the same target
   gsv.py sheet --points pts.json --heading 90 --date 2018 --out s2018.jpg              # only one capture (the year of the street-view watermark in the photo)
+  gsv.py scan 51.3405,0.7317 --radius 300 --out panos.json                             # every panorama in a circle, for match.py rank --panos
+  gsv.py sample --bbox 51.33,0.70,51.36,0.77 --n 24 --out town.jpg                      # random views in a candidate town: compare guardrails, streetlights, bus stops
   gsv.py targets --points churches.json --per 2 --out churches.index.json              # every target seen from the panoramas around it, for match.py rank --items
 """
 from __future__ import annotations
 
 import argparse
-from _net import curl_args, PROXY_HELP
+from _net import curl_args, PROXY_HELP, check_url
 import json
 import math
 import os
@@ -34,7 +39,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).parent))
 import geo  # noqa: E402
-from baidu_pano import _font  # noqa: E402
+from _font import _font  # noqa: E402
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
 # official Street View car coverage only (user-uploaded panorama photos have ids like CIHM0og…, and the perspective endpoint can't render them)
@@ -56,7 +61,7 @@ def _curl(url: str, proxy: str | None, out: Path | None = None, data: str | None
     if data is not None:
         cmd += ["-X", "POST", "-H", "content-type: application/json+protobuf",
                 "-H", "x-user-agent: grpc-web-javascript/0.1", "--data", data]
-    r = subprocess.run(cmd + [url], capture_output=True)
+    r = subprocess.run(cmd + [check_url(url)], capture_output=True)
     return r.stdout
 
 
@@ -219,6 +224,41 @@ def panos_around(lat: float, lon: float, min_d: float, max_d: float, per: int, s
     return picked
 
 
+def scan(lat: float, lon: float, radius_m: float, proxy: str | None, cache: Path) -> dict[str, dict]:
+    """Every official panorama within radius_m of (lat, lon): {id: {"wgs": [lat, lon]}}. Raises ServiceError when a lookup fails."""
+    with ThreadPoolExecutor(8) as ex:
+        tiles = list(ex.map(lambda t: tile_panos(*t, proxy, cache), tiles_around(lat, lon, radius_m)))
+    return {pid: {"wgs": [la, lo]} for rows in tiles for pid, la, lo in rows if geo.distance((lat, lon), (la, lo)) <= radius_m}
+
+
+def thin(panos: dict, spread_m: float) -> dict:
+    """Thin by minimum spacing: of points closer than spread_m, keep only the first."""
+    kept: dict = {}
+    for k, v in panos.items():
+        if all(geo.distance(tuple(v["wgs"]), tuple(u["wgs"])) >= spread_m for u in kept.values()):
+            kept[k] = v
+    return kept
+
+
+def sample(bbox: tuple[float, float, float, float], n: int, spread_m: float, seed: int, proxy: str | None) -> list[dict]:
+    """n random panoramas in the box, at least spread_m apart, each at the heading its lookup reports."""
+    import random
+    rnd = random.Random(seed)
+    s, w, north, e = bbox
+    found: dict[str, dict] = {}
+    for _ in range(8):
+        pts = [(rnd.uniform(s, north), rnd.uniform(w, e)) for _ in range(n * 2)]
+        with ThreadPoolExecutor(8) as ex:
+            for r in ex.map(lambda p: near(*p, 100, proxy), pts):
+                if (r and len(found) < n and s <= r["wgs"][0] <= north and w <= r["wgs"][1] <= e
+                        and all(geo.distance(tuple(r["wgs"]), tuple(u["wgs"])) >= spread_m for u in found.values())):
+                    found[r["id"]] = r
+        if len(found) >= n:
+            break
+    return [{"id": pid, "heading": (r.get("pano_heading") or 0) % 360, "pitch": 0, "fov": 75, "date": r.get("date") or "", "wgs": r["wgs"],
+             "label": f"{(r.get('address') or '')[:24]} {r.get('date') or ''}"} for pid, r in found.items()]
+
+
 def render(pid: str, heading: float, pitch: float, fov: float, w: int, h: int, proxy: str | None,
            cache: Path) -> Image.Image:
     """heading: compass bearing; positive pitch = looking up; fov: horizontal field of view."""
@@ -297,6 +337,20 @@ def main() -> None:
     s.add_argument("--limit", type=int, default=12)
     s.add_argument("--out", type=Path, required=True)
 
+    sc = sub.add_parser("scan", help="every panorama within --radius of a point -> JSON for match.py rank --panos")
+    common(sc)
+    sc.add_argument("center", help="lat,lon")
+    sc.add_argument("--radius", type=float, default=250)
+    sc.add_argument("--out", type=Path, required=True)
+
+    sm = sub.add_parser("sample", help="random views inside a candidate town or area, to compare the style of street fixtures")
+    common(sm)
+    sm.add_argument("--bbox", required=True, help="south,west,north,east (built-up area)")
+    sm.add_argument("--n", type=int, default=24)
+    sm.add_argument("--spread", type=float, default=300, help="minimum meters between points")
+    sm.add_argument("--seed", type=int, default=1)
+    sm.add_argument("--out", type=Path, required=True)
+
     t = sub.add_parser("targets", help="for every target point, the panoramas around it rendered facing it -> .index.json for match.py")
     common(t)
     t.add_argument("--points", type=Path, required=True, help="JSON {name:[lat,lon]}, e.g. osm.py find output (every church in a region)")
@@ -318,6 +372,27 @@ def main() -> None:
         except ServiceError as e:
             sys.exit(f"Google Street View lookup failed ({e}); run doctor.py --network to check service access")
         print(json.dumps(res, ensure_ascii=False, indent=1) if res else f"no Google Street View panorama within {args.radius:.0f} m (increase --radius or check coverage)")
+    elif args.cmd in ("scan", "sample"):
+        try:
+            if args.cmd == "scan":
+                res = scan(*map(float, args.center.split(",")), args.radius, args.proxy, args.cache)
+            else:
+                res = sample(tuple(map(float, args.bbox.split(","))), args.n, args.spread, args.seed, args.proxy)
+        except ServiceError as e:
+            sys.exit(f"Google Street View lookup failed ({e}); run doctor.py --network to check service access")
+        if args.cmd == "scan":
+            args.out.write_text(json.dumps(res, indent=1), encoding="utf-8")
+            print(f"{len(res)} panoramas within {args.radius:.0f} m -> {args.out}")
+            return
+        if not res:
+            sys.exit("no Google Street View panorama found in the area (too small, or no coverage)")
+        for k in range(0, len(res), 12):
+            out = args.out if k == 0 else args.out.with_name(f"{args.out.stem}_{k // 12 + 1}{args.out.suffix}")
+            sheet(res[k:k + 12], out, args.proxy, args.cache)
+            print(out)
+        idx = args.out.with_suffix(".index.json")
+        idx.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"{len(res)} points; index -> {idx}")
     elif args.cmd == "render":
         render(args.id, args.heading, args.pitch, args.fov, args.width, args.height, args.proxy, args.cache).save(args.out)
         print(args.out)

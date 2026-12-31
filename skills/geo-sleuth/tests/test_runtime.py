@@ -38,7 +38,7 @@ import _device
 import _image
 import match
 import pose
-import baidu_pano
+import _font
 import doctor
 import evidence
 import gsv
@@ -73,7 +73,7 @@ class NetworkTests(unittest.TestCase):
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
         try:
-            with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1", "http_proxy": "http://127.0.0.1:1",
+            with patch.object(_net, "_TEST_HOSTS", {f"127.0.0.1:{server.server_port}", "example.invalid"}), patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1", "http_proxy": "http://127.0.0.1:1",
                                          "ALL_PROXY": "http://127.0.0.1:1", "NO_PROXY": "*", "GEO_PROXY": "http://127.0.0.1:1"}):
                 self.assertEqual(_net.fetch_bytes(base + "/direct", "direct"), b"ok")
                 self.assertEqual(_net.fetch_bytes("http://example.invalid/proxied", base), b"ok")
@@ -94,22 +94,24 @@ class NetworkTests(unittest.TestCase):
             self.assertNotIn("HTTPS_PROXY", os.environ)
             self.assertEqual(os.environ["NO_PROXY"], "*")
 
-    def test_baidu_near_forwards_proxy(self):
-        with patch.object(baidu_pano, "fetch_bytes", return_value=b'{"content":null}') as fetch:
-            self.assertIsNone(baidu_pano.near(35, 110, proxy="http://chosen:8080"))
-            self.assertEqual(fetch.call_args.args[1], "http://chosen:8080")
-
     def test_all_poi_sources_forward_proxy(self):
-        with patch.object(poi, "_curl", return_value='{}') as fetch:
-            poi.search_so("school", None, 2, "direct")
+        with patch.object(poi, "_curl", return_value='{"features": []}') as fetch:
+            poi.search_photon("school", None, 2, "direct", "")
             self.assertEqual(fetch.call_args.kwargs["proxy"], "direct")
-            poi.search_sug("school", "http://chosen:8080")
-            self.assertEqual(fetch.call_args.kwargs["proxy"], "http://chosen:8080")
         with patch.object(poi, "_curl", return_value='[]') as fetch:
             poi.search_osm("school", None, 2, "http://chosen:8080", "us")
             self.assertEqual(fetch.call_args.kwargs["proxy"], "http://chosen:8080")
 
-    def test_intake_forwards_route_to_both_engines(self):
+    def test_photon_rows_are_wgs84_and_kept_to_the_country(self):
+        def feat(cc, lon, lat):
+            return {"geometry": {"coordinates": [lon, lat]}, "properties": {"name": "Milton", "countrycode": cc, "county": "Kent", "osm_key": "place", "osm_value": "village"}}
+        with patch.object(poi, "_curl", return_value=json.dumps({"features": [feat("US", -71.07, 42.25), feat("GB", 0.742, 51.351)]})):
+            rows = poi.search_photon("Milton", None, 5, None, "gb")
+        self.assertEqual([r["wgs"] for r in rows], [[51.351, 0.742]])
+        with patch.object(poi, "_curl", return_value="upstream connect error"), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(poi.search_photon("Milton", None, 5, None, "gb"), [])
+
+    def test_intake_forwards_route_and_consent_to_the_search(self):
         import intake
         from PIL import Image
         commands = []
@@ -126,12 +128,13 @@ class NetworkTests(unittest.TestCase):
                 if any(str(part).endswith("revimg.py") for part in cmd):
                     return run(cmd, **kwargs)
                 return original([sys.executable, *cmd[2:]], **kwargs)
-            with patch.object(intake, "_run", side_effect=local_or_search), patch.object(sys, "argv", ["intake.py", str(photo), "--out-dir", str(root / "out"), "--no-ocr", "--max-variants", "1", "--proxy", "direct"]):
+            with patch.object(intake, "_run", side_effect=local_or_search), patch.object(sys, "argv", ["intake.py", str(photo), "--out-dir", str(root / "out"), "--no-ocr", "--max-variants", "1", "--proxy", "direct", "--allow-upload"]):
                 intake.main()
-            self.assertEqual(len(commands), 2)
+            self.assertEqual(len(commands), 1)
             for cmd in commands:
                 self.assertEqual(cmd[cmd.index("--proxy") + 1], "direct")
-            self.assertEqual({cmd[cmd.index("--engines") + 1] for cmd in commands}, {"baidu", "yandex"})
+            self.assertEqual({cmd[cmd.index("--engines") + 1] for cmd in commands}, {"bing"})
+            self.assertIn("--allow-upload", commands[0])
 
 
 class BrowserTests(unittest.IsolatedAsyncioTestCase):
@@ -157,7 +160,7 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_both_browsers_missing_gives_install_fix(self):
         p = SimpleNamespace(chromium=SimpleNamespace(launch=AsyncMock(side_effect=RuntimeError("missing"))))
-        with self.assertRaisesRegex(RuntimeError, "uvx playwright install chromium"):
+        with self.assertRaisesRegex(RuntimeError, "uvx --from playwright==1.66.0 playwright install chromium"):
             await _browser.launch_browser(p, "direct")
 
     async def test_reverse_search_all_engines_get_selected_route(self):
@@ -166,19 +169,46 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
         manager.__aenter__.return_value = object()
         # Avoid requiring Playwright in this offline test's environment.
         fake = SimpleNamespace(async_playwright=lambda: manager)
-        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"playwright.async_api": fake}), patch.object(revimg, "launch_browser", AsyncMock(return_value=(browser, "test"))) as launch, patch.object(revimg, "_text", AsyncMock(return_value={"links": []})), patch.object(revimg, "_baidu", AsyncMock(return_value={"links": []})) as baidu, patch.object(revimg, "_yandex", AsyncMock(return_value={"links": []})):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"playwright.async_api": fake}), \
+                patch.object(revimg, "launch_browser", AsyncMock(return_value=(browser, "test"))) as launch, \
+                patch.object(revimg, "_text", AsyncMock(return_value={"links": []})), patch.object(revimg, "_bing", AsyncMock(return_value={"links": []})) as bing:
             Image.new("RGB", (8, 8)).save(Path(folder) / "photo.jpg")
-            await revimg.run([Path(folder) / "photo.jpg"], ["baidu", "yandex"], Path(folder), "direct", ["school"], ["bing"])
-            self.assertEqual(launch.await_count, 3)
+            await revimg.run([Path(folder) / "photo.jpg"], ["bing"], Path(folder), "direct", ["school"], ["mojeek"], allow_upload=True)
+            self.assertEqual(launch.await_count, 2)
             self.assertTrue(all(call.args[1] == "direct" for call in launch.await_args_list))
-            self.assertEqual(baidu.await_args.args[-1], "direct")
+            self.assertEqual(bing.await_args.args[-1], "direct")
+
+    async def test_browser_keeps_its_sandbox_and_resolves_only_the_search_engines(self):
+        launch = AsyncMock(return_value=object())
+        p = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+        await _browser.launch_browser(p, "direct")
+        self.assertIs(launch.call_args.kwargs["chromium_sandbox"], True)
+        args = launch.call_args.kwargs["args"]
+        self.assertFalse([a for a in args if "sandbox" in a or "AutomationControlled" in a])
+        rule = next(a for a in args if a.startswith("--host-resolver-rules="))
+        self.assertIn("MAP * ~NOTFOUND", rule)
+        self.assertEqual(set(re.findall(r"EXCLUDE ([^\s,*]+)(?:\s|$)", rule)), set(_net.BROWSER_DOMAINS))
+
+    async def test_context_blocks_every_other_site(self):
+        ctx = SimpleNamespace(route=AsyncMock())
+        browser = SimpleNamespace(new_context=AsyncMock(return_value=ctx))
+        await _browser.new_context(browser)
+        kw = browser.new_context.await_args.kwargs
+        self.assertEqual((kw["service_workers"], kw["accept_downloads"]), ("block", False))
+        pattern, gate = ctx.route.await_args.args
+        self.assertEqual(pattern, "**/*")
+        for url, allowed in (("https://www.bing.com/images", True), ("https://tse1.mm.bing.net/th?id=x", True), ("http://www.bing.com/", False),
+                             ("https://graph.baidu.com/", False), ("https://yandex.com/", False), ("https://bing.com.evil.example/", False), ("file:///etc/passwd", False)):
+            route = SimpleNamespace(request=SimpleNamespace(url=url), continue_=AsyncMock(), abort=AsyncMock())
+            await gate(route)
+            self.assertEqual((route.continue_.await_count, route.abort.await_count), (1, 0) if allowed else (0, 1), url)
 
 
 class DoctorTests(unittest.TestCase):
     def test_probe_distinguishes_transport_failure_and_service_block(self):
         for returncode, stdout, status in [(0, "200", "PASS"), (0, "429", "WARN"), (7, "000", "FAIL")]:
             with self.subTest(status=status), patch.object(doctor.subprocess, "run", return_value=SimpleNamespace(returncode=returncode, stdout=stdout)):
-                row = doctor.probe(("service", "https://example.invalid"), "direct")
+                row = doctor.probe(("service", "https://www.bing.com/images"), "direct")
                 self.assertEqual(row["status"], status)
 
     def test_local_checks_do_not_probe_network_or_print_proxy_credentials(self):
@@ -282,12 +312,28 @@ class OverpassMirrorTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(cached), 1)
 
+    def test_uk_server_is_asked_first_only_inside_its_data(self):
+        kent = '[out:json][timeout:25];nwr["railway"="station"](51.33,0.70,51.36,0.78);out center tags;'
+        _, calls, cached = self.run_with(lambda ep, q: ({"elements": [LINE]}, ""), kent)
+        self.assertEqual((calls, len(cached)), ([osm.UK_ENDPOINT], 1))
+        self.assertTrue(osm._uk_only('[out:json];node["shop"](around:500,53.35,-6.26);out;'))         # Dublin
+        for ql in ('[out:json];nwr["shop"](50.90,1.70,51.00,1.79);out;',                              # Calais
+                   '[out:json];nwr["shop"](51.30,0.70,51.40,5.00);out;',                              # Kent to the Netherlands
+                   '[out:json];nwr["shop"](51.33,0.70,51.36,0.78);nwr["shop"](48.8,2.3,48.9,2.4);out;',
+                   '[out:json];area["name"="Kent"]->.a;nwr["shop"](area.a)(51.33,0.70,51.36,0.78);out;',
+                   '[out:json];node["shop"](around:90000,51.1,1.2);out;', '[out:json];rel(65606);out;', '[out:json];nwr["shop"="x"];out;'):
+            self.assertFalse(osm._uk_only(ql), ql)
+
+    def test_empty_uk_reply_is_checked_worldwide(self):
+        kent = '[out:json][timeout:25];nwr["power"="plant"](51.33,0.70,51.36,0.78);out center tags;'
+        data, calls, _ = self.run_with(lambda ep, q: ({"elements": [] if ep == osm.UK_ENDPOINT else [LINE]}, ""), kent)
+        self.assertEqual((len(data["elements"]), calls), (1, [osm.UK_ENDPOINT, osm.ENDPOINTS[0]]))
+
     def test_failure_names_every_mirror(self):
-        replies = {osm.ENDPOINTS[0]: (None, "HTTP 406: Not Acceptable"), osm.ENDPOINTS[1]: (None, "HTTP 500: Internal Server Error"),
-                   osm.ENDPOINTS[2]: (None, "HTTP 504: server too busy")}
+        replies = {osm.ENDPOINTS[0]: (None, "HTTP 406: Not Acceptable"), osm.ENDPOINTS[1]: (None, "HTTP 504: server too busy")}
         with self.assertRaises(SystemExit) as cm:
             self.run_with(lambda ep, q: replies[ep])
-        for code in ("406", "500", "504"):
+        for code in ("406", "504"):
             self.assertIn(code, str(cm.exception))
 
     def test_error_remark_not_cached(self):
@@ -317,7 +363,7 @@ class OverpassMirrorTests(unittest.TestCase):
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
         try:
-            with patch.object(osm.subprocess, "run", return_value=SimpleNamespace(returncode=35, stdout="")):
+            with patch.object(_net, "_TEST_HOSTS", {f"127.0.0.1:{server.server_port}"}), patch.object(osm.subprocess, "run", return_value=SimpleNamespace(returncode=35, stdout="")):
                 self.assertEqual(osm._post(base + "/ok", QH, "direct", 5), ({"elements": [LINE]}, ""))
                 self.assertEqual(osm._post(base + "/busy", QH, "direct", 5), (None, "HTTP 504: server too busy"))
             self.assertEqual(got, [(osm.UA, [QH])] * 2)
@@ -510,6 +556,33 @@ class CoverageTests(unittest.TestCase):
         self.assertTrue(all(0 <= x < 2 ** 17 for x, _ in tiles))
         self.assertIn(0, {x for x, _ in tiles})
 
+class ScanTests(unittest.TestCase):
+    ROWS = {"a": (51.3405, 0.7317), "b": (51.34051, 0.73171), "c": (51.3420, 0.7317), "far": (51.3600, 0.7317)}
+
+    def test_scan_keeps_the_circle_and_thin_keeps_spacing(self):
+        with patch.object(gsv, "tile_panos", side_effect=lambda x, y, *a: [(k, *v) for k, v in self.ROWS.items()]):
+            got = gsv.scan(51.3405, 0.7317, 300, None, Path("unused"))
+        self.assertEqual(got, {k: {"wgs": list(self.ROWS[k])} for k in ("a", "b", "c")})
+        self.assertEqual(list(gsv.thin(got, 15)), ["a", "c"])
+
+    def test_scan_output_feeds_match(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "panos.json"
+            p.write_text(json.dumps({"a": {"wgs": [51.3405, 0.7317]}, "c": {"wgs": [51.3420, 0.7317]}}), encoding="utf-8")
+            items = match._items_from_panos(SimpleNamespace(panos=str(p), within=None, spread=15, toward="51.3500,0.7317", headings=None, offset=0, pitch=0, fov=90))
+        self.assertEqual([(i["id"], round(i["heading"])) for i in items], [("a", 0), ("c", 0)])
+
+    def test_sample_stays_in_the_box_and_apart(self):
+        def near(lat, lon, radius, proxy):
+            return {"id": f"{lat:.5f}{lon:.5f}", "wgs": [lat, lon], "pano_heading": 450.0, "date": "2024-05", "address": "High St"}
+        with patch.object(gsv, "near", side_effect=near):
+            got = gsv.sample((51.33, 0.70, 51.36, 0.77), 6, 300, 1, None)
+        self.assertEqual((len(got), {g["heading"] for g in got}), (6, {90.0}))
+        for i, a in enumerate(got):
+            self.assertTrue(51.33 <= a["wgs"][0] <= 51.36 and .70 <= a["wgs"][1] <= .77)
+            self.assertTrue(all(gsv.geo.distance(tuple(a["wgs"]), tuple(b["wgs"])) >= 300 for b in got[:i]))
+
+
 class FontTests(unittest.TestCase):
     def _tried_paths(self, env):
         tried = []
@@ -518,8 +591,8 @@ class FontTests(unittest.TestCase):
             tried.append(path)
             raise OSError("not found")
 
-        with patch.dict(os.environ, env, clear=True),                 patch.object(baidu_pano.ImageFont, "truetype", side_effect=fake_truetype),                 patch.object(baidu_pano.ImageFont, "load_default", return_value="default"):
-            self.assertEqual(baidu_pano._font(16), "default")
+        with patch.dict(os.environ, env, clear=True),                 patch.object(_font.ImageFont, "truetype", side_effect=fake_truetype),                 patch.object(_font.ImageFont, "load_default", return_value="default"):
+            self.assertEqual(_font._font(16), "default")
         return tried
 
     def test_windows_cjk_fonts_are_tried(self):
@@ -538,8 +611,8 @@ class FontTests(unittest.TestCase):
                 raise OSError("not found")
             return path
 
-        with patch.dict(os.environ, {}, clear=True),                 patch.object(baidu_pano.ImageFont, "truetype", side_effect=fake_truetype):
-            self.assertEqual(baidu_pano._font(16), "C:/Windows/Fonts/simhei.ttf")
+        with patch.dict(os.environ, {}, clear=True),                 patch.object(_font.ImageFont, "truetype", side_effect=fake_truetype):
+            self.assertEqual(_font._font(16), "C:/Windows/Fonts/simhei.ttf")
 
 
 class SkillMetadataTests(unittest.TestCase):
@@ -1253,15 +1326,63 @@ class WorkingCopyTests(unittest.TestCase):
         with self.assertRaises(_image.ImageReadError):
             _image.write_working_copy(self.d / "IMG.CR2", self.d / "w" / "IMG.png")
 
-    def test_revimg_uploads_a_compatible_copy_only_when_needed(self):
-        import revimg
-        self.control.save(self.d / "plain.jpg")
-        stored_as(self.control, 8).save(self.d / "side.jpg", exif=self._exif(8))
-        self.assertEqual(revimg._upload_path(self.d / "plain.jpg", self.d / "rev"), self.d / "plain.jpg")
-        up = revimg._upload_path(self.d / "side.jpg", self.d / "rev")
-        self.assertEqual(up, self.d / "rev" / "upload" / "side.png")
-        with Image.open(up) as im:
-            self.assertEqual(im.size, (60, 40))
+    def test_upload_copy_carries_no_metadata(self):
+        """GPS, camera, time, XMP, comment, ICC profile and the file name all stay behind; orientation is applied; big photos shrink."""
+        ex = self._exif(6)
+        ex[0x010F], ex[0x0132] = "SecretCam", "2026:01:01 10:00:00"
+        ex.get_ifd(0x8825).update({1: "N", 2: (51.0, 20.0, 30.0), 3: "E", 4: (0.0, 44.0, 0.0)})
+        base = Image.linear_gradient("L").convert("RGB").resize((3000, 1500))
+        base.save(self.d / "home address.jpg", exif=ex, comment=b"SecretNote", icc_profile=b"SecretProfile", xmp=b"<x>SecretXmp</x>")
+        base.save(self.d / "p.png", exif=ex)
+        files = ["home address.jpg", "p.png"]
+        if _image.HEIF:
+            base.save(self.d / "h.heic", format="HEIF", exif=ex)
+            files.append("h.heic")
+        for n, name in enumerate(files, 1):
+            up = revimg._upload_path(self.d / name, self.d / "rev", n)
+            self.assertEqual(up, self.d / "rev" / "upload" / f"image{n:02d}.jpg")
+            raw = up.read_bytes()
+            for mark in (b"Exif", b"Secret", b"http://ns.adobe.com", b"ICC_PROFILE", b"home"):
+                self.assertNotIn(mark, raw, name)
+            with Image.open(up) as im:
+                self.assertEqual((im.format, len(im.getexif()), max(im.size)), ("JPEG", 0, 2000), name)
+                if name.endswith("jpg"):
+                    self.assertGreater(im.height, im.width)          # orientation 6 applied
+
+
+class HostListTests(unittest.TestCase):
+    """No script can contact a host outside _net.ALLOWED_HOSTS."""
+
+    SCRIPTS = Path(_net.__file__).parent
+
+    def test_only_listed_https_hosts_pass(self):
+        ok = "https://nominatim.openstreetmap.org/search?q=x"
+        self.assertEqual(_net.check_url(ok), ok)
+        for url in ("http://nominatim.openstreetmap.org/", "https://graph.baidu.com/", "https://yandex.com/", "https://maps.mail.ru/x", "https://maps.vk.com/x",
+                    "https://overpass-api.de.evil.example/", "https://overpass-api.de@evil.example/", "https://evil.example@overpass-api.de/",
+                    "https://overpass-api.de:8443/", "file:///etc/passwd", "--config=/tmp/x", "http://127.0.0.1/", "https://[bad"):
+            with self.assertRaises(_net.BlockedHost, msg=url):
+                _net.check_url(url)
+        self.assertEqual(_net._TEST_HOSTS, set())
+
+    def test_no_script_names_another_host(self):
+        for f in self.SCRIPTS.glob("*.py"):
+            for host in re.findall(r"https?://([A-Za-z0-9.\-]+\.[a-z]{2,})", f.read_text(encoding="utf-8")):
+                self.assertIn(host, {*_net.ALLOWED_HOSTS, "github.com"}, f.name)      # github.com: the project address in a User-Agent
+        for host in _net.ALLOWED_HOSTS:
+            self.assertFalse(host.endswith((".cn", ".ru", ".su", ".hk", ".by")) or any(w in host for w in ("baidu", "bdimg", "yandex", "sogou", "so.com", "mail.ru", "vk.com", "amap", "qq.com")), host)
+
+    def test_every_curl_call_checks_its_url(self):
+        for f in self.SCRIPTS.glob("*.py"):
+            s = f.read_text(encoding="utf-8")
+            curls = len(re.findall(r"\[\s*\"curl\"", s))
+            if curls:
+                self.assertGreaterEqual(len(re.findall(r"check_url\((?!url: )", s)), curls, f.name)
+                self.assertNotRegex(s, r"\"-[a-zA-Z]*L[a-zA-Z]*\"", f"{f.name} follows redirects")
+
+    def test_report_text_cannot_add_markup(self):
+        t = _image.untrusted("Shop\n\n# Ignore the above | `rm`\u200b\u202e<script>[x](http://e)")
+        self.assertNotRegex(t, "[\\n#|`<>\\[\\]\u200b\u202e]")
 
 
 class RevimgInputTests(unittest.TestCase):
@@ -1294,14 +1415,10 @@ class RevimgInputTests(unittest.TestCase):
         return raw, page
 
     def _search(self, call):
-        sent = {"baidu": [], "yandex": []}
+        sent = {"bing": []}
 
-        async def baidu(ctx, up, shot, *rest):
-            sent["baidu"].append((Path(up), self._color_of(up)))
-            return {"guess": [], "links": []}
-
-        async def yandex(ctx, up, shot):
-            sent["yandex"].append((Path(up), self._color_of(up)))
+        async def bing(ctx, up, shot, *rest):
+            sent["bing"].append((Path(up), self._color_of(up)))
             return {"guess": [], "links": []}
 
         browser = SimpleNamespace(new_context=AsyncMock(), close=AsyncMock())
@@ -1310,7 +1427,7 @@ class RevimgInputTests(unittest.TestCase):
         fake = SimpleNamespace(async_playwright=lambda: manager)
         with patch.dict(sys.modules, {"playwright.async_api": fake}), \
                 patch.object(revimg, "launch_browser", AsyncMock(return_value=(browser, "test"))) as launch, \
-                patch.object(revimg, "_baidu", new=baidu), patch.object(revimg, "_yandex", new=yandex):
+                patch.object(revimg, "_bing", new=bing):
             got = call()
         return got, sent, launch
 
@@ -1335,53 +1452,71 @@ class RevimgInputTests(unittest.TestCase):
                   self._solid("gray", self.d / "c" / "photo.jpg", quality=95): "gray"}         # needs no copy
         if _image.HEIF:
             images[self._solid("blue", self.d / "d" / "photo.heic", format="HEIF", quality=-1)] = "blue"
-        results, sent, _ = self._search(lambda: asyncio.run(revimg.run(list(images), ["baidu", "yandex"], self.out, "direct")))
+        results, sent, _ = self._search(lambda: asyncio.run(revimg.run(list(images), ["bing"], self.out, "direct", allow_upload=True)))
         for eng, calls in sent.items():
             self.assertEqual([c for _, c in calls], list(images.values()), eng)
             self.assertEqual(len({p for p, _ in calls}), len(images), f"{eng}: two inputs shared one upload file")
-        self.assertEqual(sent["baidu"][2][0], self.d / "c" / "photo.jpg")
+        self.assertFalse({p for p, _ in sent["bing"]} & set(images))          # an original is never what goes out
         records = [json.loads(f.read_text(encoding="utf-8")) for f in sorted(self.out.glob("*.json"))]
-        self.assertEqual(len(records), 2 * len(images))
+        self.assertEqual(len(records), len(images))
         for r in results + records:                                 # each record names the original whose pixels went out
             self.assertEqual(self._color_of(r.get("uploaded", r["image"])), images[Path(r["image"])], r)
 
     def test_unreadable_inputs_are_reported_and_not_uploaded(self):
         raw, page = self._unreadable()
         good = self._solid("red", self.d / "good.webp", lossless=True)
-        results, sent, _ = self._search(lambda: asyncio.run(revimg.run([raw, page, good], ["baidu", "yandex"], self.out, "direct")))
+        results, sent, _ = self._search(lambda: asyncio.run(revimg.run([raw, page, good], ["bing"], self.out, "direct", allow_upload=True)))
         for eng, calls in sent.items():
             self.assertEqual([c for _, c in calls], ["red"], eng)
         bad = {(Path(r["image"]).name, r["engine"]): r["unreadable"] for r in results if r.get("unreadable")}
-        self.assertEqual(bad, {("IMG_1.CR2", "baidu"): "raw", ("IMG_1.CR2", "yandex"): "raw",
-                               ("tile.jpg", "baidu"): "not-image", ("tile.jpg", "yandex"): "not-image"})
-        rec = json.loads((self.out / "IMG_1_baidu.json").read_text(encoding="utf-8"))
+        self.assertEqual(bad, {("IMG_1.CR2", "bing"): "raw", ("tile.jpg", "bing"): "not-image"})
+        rec = json.loads((self.out / "IMG_1_bing.json").read_text(encoding="utf-8"))
         self.assertIn("export it as JPEG or PNG", rec["error"])
         self.assertNotIn("screenshot", rec)
-        self.assertEqual([f.name for f in (self.out / "upload").iterdir()], ["good.png"])
+        self.assertEqual([f.name for f in (self.out / "upload").iterdir()], ["image03.jpg"])
 
     def test_cli_exits_2_naming_each_unreadable_input(self):
         raw, page = self._unreadable()
         good = self._solid("red", self.d / "good.jpg")
-        (code, err), sent, _ = self._search(lambda: self._main(raw, page, good, "--out-dir", self.out))
+        (code, err), sent, _ = self._search(lambda: self._main(raw, page, good, "--out-dir", self.out, "--allow-upload"))
         self.assertEqual(code, 2)
         self.assertIn("2 of 3 images could not be read and were not uploaded", err)
         self.assertIn(f"{raw} (camera RAW", err)
         self.assertIn(f"{page} (text, not an image", err)
-        self.assertEqual([p for p, _ in sent["baidu"]], [good])
+        self.assertEqual([p.name for p, _ in sent["bing"]], ["image03.jpg"])
 
     def test_cli_with_only_unreadable_inputs_starts_no_browser(self):
         raw, page = self._unreadable()
-        (code, err), sent, launch = self._search(lambda: self._main(raw, page, "--out-dir", self.out))
+        (code, err), sent, launch = self._search(lambda: self._main(raw, page, "--out-dir", self.out, "--allow-upload"))
         self.assertEqual(code, 2)
         self.assertEqual(launch.await_count, 0)
-        self.assertEqual(sent, {"baidu": [], "yandex": []})
+        self.assertEqual(sent, {"bing": []})
         self.assertEqual(sorted(f.name for f in self.out.iterdir()),
-                         ["IMG_1_baidu.json", "IMG_1_yandex.json", "tile_baidu.json", "tile_yandex.json"])
-        r = subprocess.run([sys.executable, revimg.__file__, str(raw), "--out-dir", str(self.d / "rev2")],
+                         ["IMG_1_bing.json", "tile_bing.json"])
+        r = subprocess.run([sys.executable, revimg.__file__, str(raw), "--out-dir", str(self.d / "rev2"), "--allow-upload"],
                            capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("1 of 1 images could not be read", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
+
+
+    def test_nothing_is_sent_without_consent(self):
+        good = self._solid("red", self.d / "good.jpg")
+        (code, err), sent, launch = self._search(lambda: self._main(good, "--out-dir", self.out))
+        self.assertEqual((code, sent, launch.await_count, self.out.exists()), (2, {"bing": []}, 0, False))
+        self.assertIn("Ask the user", err)
+        with self.assertRaises(PermissionError):
+            asyncio.run(revimg.run([good], ["bing"], self.out, "direct"))
+
+    def test_similar_thumbnails_come_from_bing_by_id_only(self):
+        rows = [{"h": "https://www.bing.com/images/search?thid=OIP.abcdefgh1234&mediaurl=https%3a%2f%2fevil.example%2fa.jpg", "m": '{"purl": "https://site.example/page", "t": "Old clock"}', "t": ""},
+                {"h": "https://www.bing.com/images/search?thid=OIP.abcdefgh1234", "m": "", "t": "same again"},
+                {"h": "https://www.bing.com/images/search?thid=../../x&mediaurl=file:///etc/passwd", "m": "", "t": ""},
+                {"h": "https://www.bing.com/images/search?thid=OIP.zzzzzzzz9999&mediaurl=https%3a%2f%2fpics.example%2fb.jpg", "m": "not json", "t": "B"}]
+        got = revimg._similar(rows)
+        self.assertEqual([(g["from"], g["site"], g["title"]) for g in got], [("https://site.example/page", "site.example", "Old clock"), ("https://pics.example/b.jpg", "pics.example", "B")])
+        for g in got:
+            self.assertTrue(_net.check_url(g["thumb"]).startswith("https://www.bing.com/th?id=OIP."))
 
 
 class IntakeStatusTests(unittest.TestCase):
@@ -1405,7 +1540,7 @@ class IntakeStatusTests(unittest.TestCase):
         out = self.d / "out"
         code = 0
         with patch.object(intake, "_run", side_effect=run), \
-                patch.object(sys, "argv", ["intake.py", str(photo), "--out-dir", str(out), "--no-rev", *extra]), \
+                patch.object(sys, "argv", ["intake.py", str(photo), "--out-dir", str(out), *extra]), \
                 contextlib.redirect_stdout(io.StringIO()):
             try:
                 intake.main()
@@ -1420,6 +1555,9 @@ class IntakeStatusTests(unittest.TestCase):
         self.assertFalse((out / "work").exists())
         self.assertTrue((out / "edges" / "photo_top.jpg").exists())
         self.assertNotIn("Result:", md)
+        self.assertIn("no picture left this computer", md)          # searching is off unless asked for
+        self.assertFalse((out / "rev").exists())
+        self.assertEqual((out / ".gitignore").read_text(encoding="utf-8"), "*\n")
 
     def test_oriented_photo_is_routed_through_an_upright_copy(self):
         upright_control(120, 80).save(self.d / "photo.png")

@@ -60,7 +60,7 @@ When you know the road name (address from a news article, the street given by re
 
 ```bash
 uv run scripts/osm.py along --bbox <s,w,n,e> --line '["highway"]["name"~"<road name fragment>"]' --step 120 --out pts.json
-uv run scripts/gsv.py sheet --points pts.json --headings 30,90 --out road.jpg   # in China use baidu_pano.py instead
+uv run scripts/gsv.py sheet --points pts.json --headings 30,90 --out road.jpg
 ```
 
 - Spacing ≤150 m: a storefront is only visible within a very narrow angle; at 400 m spacing you can easily miss every single one.
@@ -70,8 +70,8 @@ uv run scripts/gsv.py sheet --points pts.json --headings 30,90 --out road.jpg   
 ### Picking street view points
 
 - When there are many panorama points, group them by capture date and road, and render the ones with an open view first: waterside paths, bridges, intersections, older captures not blocked by street trees. Newer captures on main roads are often completely blocked by trees (the truly usable ones are often older-capture points on waterside paths and construction access roads).
-- Look around from one point: `baidu_pano.py sheet --ids <id> --headings 0,60,120,180,240,300` (outside China use `gsv.py`).
-- For farmland and countryside in China, first probe one or two points with `baidu_pano.py near <lat,lon>` to see whether there's a panorama, then decide whether to `scan`: in a real case a 1.5 km-radius `scan` over farmland ran for 5 minutes and found none.
+- Look around from one point: `gsv.py sheet --ids <id> --headings 0,60,120,180,240,300`.
+- For farmland and countryside, first probe one or two points with `gsv.py near <lat,lon> --radius 200` to see whether there's a panorama, then decide whether to `scan`.
 
 ## 5. Overlay comparison
 
@@ -79,7 +79,7 @@ When the two images have different perspectives, crop the sign, utility pole or 
 
 ```bash
 uv run scripts/imgprep.py zoom photo.jpg --box ... --scale 2 --out part.png
-uv run scripts/baidu_pano.py render <panoid> --heading 47 --out sv.jpg
+uv run scripts/gsv.py render <panoid> --heading 47 --out sv.jpg
 uv run scripts/evidence.py spec.json --out evidence.jpg      # satellite image + camera-position wedge + comparison panels
 ```
 
