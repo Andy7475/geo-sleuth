@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow", "pillow-heif", "numpy", "torch", "transformers", "opencv-python-headless", "socksio", "pysocks", "requests"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Similarity ranking of a photo against a batch of candidate real-scene images (street-view renders, satellite thumbnails, reference images): the machine ranks first, you look only at the top few.
 
@@ -15,8 +18,8 @@ Uses:
 
 Candidate source, pick one of three:
   --images <dir or glob>                          existing images, file name is the id
-  --items <.index.json> --render baidu|gsv      index written by baidu_pano.py sheet/sample or gsv.py sheet, rendered item by item
-  --panos panos.json --toward lat,lon | --headings 0,60,…   output of baidu_pano.py scan, rendered by heading (can add --within, --spread)
+  --items <.index.json>                           index written by gsv.py sheet / sample / targets, rendered item by item
+  --panos panos.json --toward lat,lon | --headings 0,60,…   output of gsv.py scan, rendered by heading (can add --within, --spread)
 
 Scoring:
   global descriptor DINOv2 (facebook/dinov2-small, CLS + patch mean) or CLIP (openai/clip-vit-base-patch32) cosine similarity;
@@ -28,7 +31,7 @@ On first use the model downloads from HuggingFace and is cached in ~/.cache/hugg
 
 Examples:
   match.py rank --query photo.jpg --panos panos.json --toward <lat,lon> --spread 15 --refine sift --top 10 --out ranked.json --sheet ranked.jpg
-  match.py rank --query photo.jpg --query-box 200,100,900,700 --items around.index.json --render baidu --spread-headings -30,0,30 --out r.json --sheet r.jpg
+  match.py rank --query photo.jpg --query-box 200,100,900,700 --items around.index.json --spread-headings -30,0,30 --out r.json --sheet r.jpg
   match.py rank --query photo.jpg --images cands/ --method clip --out r.json
   match.py index --images city_panos/ --out city.npz
 """
@@ -55,6 +58,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import geo  # noqa: E402
 
 MODELS = {"dino": "facebook/dinov2-small", "clip": "openai/clip-vit-base-patch32"}
+# Commits the weights are pinned to: a later push to the model repository is never picked up
+REVISIONS = {"dino": "ed25f3a31f01632728cabb09d1542f84ab7b0056", "clip": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"}
 
 
 def _proxy_env(proxy: str | None) -> None:
@@ -93,7 +98,8 @@ class Embedder:
         self.dev = torch_device(torch)
         t0 = time.time()
         try:
-            self.model = (CLIPModel if method == "clip" else AutoModel).from_pretrained(MODELS[method]).to(self.dev).eval()
+            self.model = (CLIPModel if method == "clip" else AutoModel).from_pretrained(
+                MODELS[method], revision=REVISIONS[method], weights_only=True, trust_remote_code=False).to(self.dev).eval()
         except Exception as e:  # noqa: BLE001
             sys.exit(f"failed to load model {MODELS[method]}: {str(e)[:300]}\n"
                      f"check disk space, model availability and `doctor.py --network`.")
@@ -139,7 +145,7 @@ class Embedder:
 def sift_inliers(a: Image.Image, b: Image.Image, max_side: int = 1024,
                  skip_a: tuple | None = None, skip_b: tuple | None = None) -> tuple[int, int]:
     """Inlier count (and match count) from SIFT + ratio test + RANSAC homography.
-    skip_a / skip_b: a fractional box x0,y0,x1,y1 of that image where no keypoints are taken (an overlay a renderer bakes in, such as baidu_pano.LOGO_BOX)."""
+    skip_a / skip_b: a fractional box x0,y0,x1,y1 of that image where no keypoints are taken (an overlay a renderer bakes in, its LOGO_BOX)."""
     import cv2
 
     def prep(im, skip):
@@ -184,13 +190,13 @@ def sift_inliers(a: Image.Image, b: Image.Image, max_side: int = 1024,
 # ---------------------------------------------------------------- candidate sources
 
 def _items_from_panos(args) -> list[dict]:
-    import baidu_pano as bp
+    import gsv
     panos = json.loads(Path(args.panos).read_text(encoding="utf-8"))
     if args.within:
         wl, wo, wr = (float(v) for v in args.within.split(","))
         panos = {k: v for k, v in panos.items() if geo.distance((wl, wo), tuple(v["wgs"])) <= wr}
     if args.spread:
-        panos = bp.thin(panos, args.spread)
+        panos = gsv.thin(panos, args.spread)
     target = tuple(float(v) for v in args.toward.split(",")) if args.toward else None
     items = []
     for pid, v in panos.items():
@@ -208,24 +214,17 @@ def _overlay(engine: str | None) -> tuple | None:
     """The box a street-view renderer bakes into every view (its LOGO_BOX), to keep out of SIFT; None for plain images."""
     if not engine:
         return None
-    return getattr(__import__("baidu_pano" if engine == "baidu" else "gsv"), "LOGO_BOX", None)
+    return getattr(__import__(engine), "LOGO_BOX", None)
 
 
 def _render_items(items: list[dict], engine: str, proxy: str | None, cache: Path) -> list[Image.Image | None]:
-    if engine == "gsv":
-        import gsv
-        def one(it):
-            try:
-                return gsv.render(it["id"], it["heading"], it.get("pitch", 0), it.get("fov", 90), 640, 480, proxy, cache / "gsv")
-            except Exception:  # noqa: BLE001
-                return None
-    else:
-        import baidu_pano as bp
-        def one(it):
-            try:
-                return bp.render(it["id"], it["heading"], it.get("pitch", 10), it.get("fov", 80), cache=cache / "pano", proxy=proxy)
-            except Exception:  # noqa: BLE001
-                return None
+    import gsv
+
+    def one(it):
+        try:
+            return gsv.render(it["id"], it["heading"], it.get("pitch", 0), it.get("fov", 90), 640, 480, proxy, cache / "gsv")
+        except Exception:  # noqa: BLE001
+            return None
     with ThreadPoolExecutor(12) as ex:
         return list(ex.map(one, items))
 
@@ -280,7 +279,7 @@ def _load_candidates(args) -> tuple[list[dict], list[Image.Image]]:
             how = "in list order"
         print(f"{len(items)} candidates, more than --max-candidates {args.max_candidates}; taking {args.max_candidates} {how} (narrow first with --within/--spread)", file=sys.stderr)
         items = items[: args.max_candidates]
-    engine = args.render or ("gsv" if items and str(items[0].get("id", "")).startswith(("CAoS", "CIHM")) or len(str(items[0].get("id", ""))) == 22 else "baidu")
+    engine = args.render
     ims = _render_items(items, engine, args.proxy, cache)
     ok_items, ok_ims = [], []
     for it, im in zip(items, ims):
@@ -295,7 +294,7 @@ def _load_candidates(args) -> tuple[list[dict], list[Image.Image]]:
 
 
 def _sheet(rows: list[dict], ims: dict, out: Path, cols: int = 3, tw: int = 480, th: int = 360) -> None:
-    from baidu_pano import _font
+    from _font import _font
     n = len(rows)
     S = Image.new("RGB", (cols * tw, max(1, (n + cols - 1) // cols) * th), "black")
     d = ImageDraw.Draw(S)
@@ -396,10 +395,10 @@ def main() -> None:
     r.add_argument("--query", required=True)
     r.add_argument("--query-box", help="x0,y0,x1,y1: compare only this region")
     r.add_argument("--images")
-    r.add_argument("--items", help=".index.json from baidu_pano.py / gsv.py")
-    r.add_argument("--render", choices=["baidu", "gsv"], help="which engine renders --items; if omitted, guessed from the id format")
+    r.add_argument("--items", help=".index.json from gsv.py")
+    r.add_argument("--render", choices=["gsv"], default="gsv", help="which engine renders --items and --panos")
     r.add_argument("--spread-headings", help="extra heading offsets for each --items entry, e.g. -30,0,30")
-    r.add_argument("--panos", help="output of baidu_pano.py scan")
+    r.add_argument("--panos", help="output of gsv.py scan")
     r.add_argument("--toward", help="lat,lon")
     r.add_argument("--headings")
     r.add_argument("--offset", type=float, default=0)

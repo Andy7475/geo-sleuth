@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow", "pillow-heif", "numpy"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Solve the camera position (camera resection): ≥4 points in the photo whose locations you can identify → camera lat/lon, height, heading, pitch, roll, field of view + error radius.
 

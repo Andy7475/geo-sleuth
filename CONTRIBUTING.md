@@ -15,7 +15,7 @@ uv run skills/geo-sleuth/scripts/regions.py lint <cc>    # must print ok
 uv run skills/geo-sleuth/scripts/regions.py show <cc>    # what the agent will see
 ```
 
-A key that covers several places lists every one of them; never merge two places into one name. Global tables (calling codes, driving side, territories) stay in `data/`, each with `_meta` (source URL, fetch date, row count, licence) and a parser in `scripts/refresh.py`. Live queries use the shared `_net.py` helpers; add new sources to `references/data-sources.md`.
+A key that covers several places lists every one of them; never merge two places into one name. Global tables (calling codes, driving side, territories) stay in `data/`, each with `_meta` (source URL, fetch date, row count, licence) and a parser in `scripts/refresh.py`. Live queries use the shared `_net.py` helpers, and every host must be in its `ALLOWED_HOSTS`: UK first, then Europe, then the US, and no service run from China or Russia; add new sources to `references/data-sources.md`.
 
 ## 3. A change to the core scripts
 
@@ -38,7 +38,7 @@ Open an issue with: your own photo (or a description if you would rather not pos
 - Do not add anything that identifies a real person or a private home, and keep case answers out of the skill itself (`SKILL.md`, `references/`, region packs): an agent reading them would be told the answer.
 - Scripts declare their dependencies in the PEP 723 header and run with `uv run`.
 - Keep `SKILL.md` under control: long material goes into `references/`.
-- `SKILL.md`, `references/`, script output and comments are in English. Chinese stays only where it is data: text found in photos (plates, signs), queries sent to Chinese services, and patterns that match Chinese text.
+- `SKILL.md`, `references/`, script output and comments are in English. Chinese stays only where it is data: text found in photos (plates, signs), search queries in Chinese, and patterns that match Chinese text.
 - Use the skill on photos you took yourself, or whose photographer agreed.
 
 ## Translations

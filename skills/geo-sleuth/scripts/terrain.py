@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow", "pillow-heif", "numpy"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Use elevation data to "look" out from a candidate camera position: synthesize a layered terrain view and skyline to compare ridgelines with the photo.
 
@@ -40,7 +43,7 @@ from __future__ import annotations
 
 import argparse
 from _image import frame_of, open_image, open_photo
-from _net import curl_args, PROXY_HELP
+from _net import curl_args, PROXY_HELP, check_url
 import json
 import math
 import os
@@ -91,7 +94,7 @@ def _fetch(z: int, x: int, y: int, cache: Path, proxy: str | None) -> np.ndarray
             return a
         p.unlink(missing_ok=True)                                     # bad file left by an older version: download again
     tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.part")
-    cmd = ["curl", "-q", "-fsS", "-m", "60", "-o", str(tmp), TILE.format(z=z, x=x, y=y)] + curl_args(proxy)
+    cmd = ["curl", "-q", "-fsS", "-m", "60", "-o", str(tmp), check_url(TILE.format(z=z, x=x, y=y))] + curl_args(proxy)
     for k in range(FETCH_TRIES):
         if k:
             time.sleep(2 ** (k - 1))                                  # 1, 2, 4 s backoff

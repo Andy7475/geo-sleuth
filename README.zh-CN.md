@@ -1,3 +1,6 @@
+> [!WARNING]
+> 本分支未更新此译文：以下内容描述的是原项目（会上传到百度和 Yandex）。请以英文 README 为准。 (Not updated for this fork; see [README.md](README.md).)
+
 <div align="center">
 
 # 🧭 geo-sleuth
@@ -40,7 +43,7 @@
 ## 快速开始
 
 ```bash
-npx skills add Oldcircle/geo-sleuth
+npx skills add Andy7475/geo-sleuth
 ```
 
 按提示勾选你用的 agent。使用 DeepSeek Harness 时，运行[安装到共享目录的命令](#deepseek-harness)。然后把一张照片交给你的 agent，说：
@@ -211,13 +214,13 @@ geo-sleuth 是一个标准的 [Agent Skill](https://agentskills.io)：一个文�
 **一条命令，给六个 agent 装到用户级目录：**
 
 ```bash
-npx skills add Oldcircle/geo-sleuth -g -a claude-code -a codex -a cursor -a gemini-cli -a opencode -a github-copilot -y
+npx skills add Andy7475/geo-sleuth -g -a claude-code -a codex -a cursor -a gemini-cli -a opencode -a github-copilot -y
 ```
 
 **Claude Code 插件市场：**
 
 ```text
-/plugin marketplace add Oldcircle/geo-sleuth
+/plugin marketplace add Andy7475/geo-sleuth
 /plugin install geo-sleuth@geo-sleuth
 ```
 
@@ -228,7 +231,7 @@ npx skills add Oldcircle/geo-sleuth -g -a claude-code -a codex -a cursor -a gemi
 在 DeepSeek Harness 打开的项目根目录运行：
 
 ```bash
-npx skills add Oldcircle/geo-sleuth --skill geo-sleuth --agent universal --yes
+npx skills add Andy7475/geo-sleuth --skill geo-sleuth --agent universal --yes
 ```
 
 DeepSeek Harness 会从 `.agents/skills/geo-sleuth/` 发现这个技能。加上 `--global` 可安装到 `~/.agents/skills/geo-sleuth/`，供所有项目使用。在 Harness 会话中输入 `/geo-sleuth` 即可调用。
@@ -236,7 +239,7 @@ DeepSeek Harness 会从 `.agents/skills/geo-sleuth/` 发现这个技能。加上
 ### 手动安装
 
 ```bash
-git clone https://github.com/Oldcircle/geo-sleuth
+git clone https://github.com/Andy7475/geo-sleuth
 mkdir -p ~/.agents/skills ~/.claude/skills
 cp -r geo-sleuth/skills/geo-sleuth ~/.agents/skills/
 ln -s ~/.agents/skills/geo-sleuth ~/.claude/skills/geo-sleuth     # Claude Code
@@ -337,7 +340,7 @@ flowchart LR
 
 需要 Python 3.10+、[`uv`](https://docs.astral.sh/uv/)、`curl`，以及能运行 shell 命令的 agent。每个脚本声明自己的依赖，用 `uv run` 首次运行时安装；安装时保留完整 skill 文件夹，包括 `data/` 和 `scripts/` 中的辅助模块。
 
-以图搜图需要 **Google Chrome 或 Playwright Chromium**，先尝试 Chrome，启动失败则回退到 Chromium。两者都没有时运行 `uvx playwright install chromium`。Linux 缺少系统库时可用 `uvx playwright install --with-deps chromium`；Playwright 升级后若提示缺少浏览器可执行文件，重新运行安装命令。
+以图搜图需要 **Google Chrome 或 Playwright Chromium**，先尝试 Chrome，启动失败则回退到 Chromium。两者都没有时运行 `uvx --from playwright==1.66.0 playwright install chromium`。Linux 缺少系统库时可用 `uvx --from playwright==1.66.0 playwright install --with-deps chromium`；Playwright 升级后若提示缺少浏览器可执行文件，重新运行安装命令。
 
 `match.py` 和 `sat_scan.py` 会优先使用当前 torch 可用的 CUDA，其次是 MPS，最后是 CPU，并打印所选设备（如 `model ... ready (cuda, ...)`）。设置环境变量 `GEO_DEVICE=cpu|cuda|mps` 可指定设备。Windows 上默认 `uv run` 安装的是仅支持 CPU 的 torch；使用 NVIDIA GPU 时，添加驱动支持的 CUDA 构建（`nvidia-smi` 显示驱动支持的最高 CUDA 版本，`cu126` 代表 CUDA 12.6）：
 

@@ -2,12 +2,15 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["pillow", "pillow-heif"]
+#
+# [tool.uv]
+# exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
 """Read photo metadata: GPS, capture time, camera model, focal length. The first thing to do before geolocating.
 
   exif.py <photo> [<photo> ...]
 
-- With GPS: gives WGS84 coordinates and the GCJ-02 conversion (for Amap/Tencent Maps) directly, but you still must check against the image (metadata can be edited).
+- With GPS: gives WGS84 coordinates and the GCJ-02 conversion (the offset used on maps of mainland China) directly, but you still must check against the image (metadata can be edited).
 - With capture time: can be fed to sun.py (note EXIF time is usually local time at the capture location, without a time zone; see the OffsetTime field).
 - With 35mm equivalent focal length: can be fed to geo.py range / geometry.md to compute the field of view, no need to guess the zoom factor.
 - size is the stored pixel size; a photo with an EXIF orientation also gets orientation and upright_size, the size as a viewer shows it,

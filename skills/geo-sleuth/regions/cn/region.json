@@ -16,12 +16,12 @@
  },
  "docs": ["clues.md", "search.md"],
  "services": {
-  "poi": {"sources": "so,osm,sug", "country": "cn", "keyword_scripts": ["CJK UNIFIED IDEOGRAPH"]},
-  "street_view": "baidu_pano.py",
+  "poi": {"sources": "osm,photon", "country": "cn", "keyword_scripts": ["CJK UNIFIED IDEOGRAPH"]},
+  "street_view": "gsv.py",
   "datum": "GCJ-02 on Chinese web maps; report WGS84 and GCJ-02 (geo.py convert)"
  },
  "tips": {
   "livery": "bus/taxi livery → `revimg.py --query \"<城市> <颜色> 公交\"` (query in Chinese: <city> <color> bus); read route signs from the results, compare the rear waistline stripe district by district",
-  "municipal": "guardrails, street lights, bus stops, curb styles → `baidu_pano.py sample --bbox <candidate built-up area> --n 24`, one contact sheet per candidate"
+  "municipal": "guardrails, street lights, bus stops, curb styles → compare photos found by web search and satellite imagery; Google Street View has almost no coverage in mainland China"
  }
 }

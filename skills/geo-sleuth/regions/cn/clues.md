@@ -174,12 +174,12 @@ Entries use the shared format (`references/clues/README.md`); lookups: `clues.py
 For several cities with similar layouts in the same basin or the same province, street-level distinguishing clues haven't been collected yet (guardrail color and style, bus shelters, curbs, traffic sign poles, streetlight design, residential facade colors). Until the library has them, when "several cities all look alike", sample and compare on the spot:
 
 ```bash
-uv run scripts/baidu_pano.py sample --bbox <city A urban area s,w,n,e> --n 24 --out cityA.jpg
-uv run scripts/baidu_pano.py sample --bbox <city B urban area s,w,n,e> --n 24 --out cityB.jpg
+uv run scripts/revimg.py --query "<city A> 路灯 护栏 街道" --text-engines qwant --out-dir cityA/      # street lights, guardrails, street
+uv run scripts/revimg.py --query "<city B> 路灯 护栏 街道" --text-engines qwant --out-dir cityB/
 ```
 
 - Compare only things the city procures uniformly and that are consistent citywide (guardrails, shelters, sign poles); don't compare shop signs, trees, or cars.
-- Baidu street view was mostly captured several years ago, and fixtures like guardrails get replaced; when the sample year and the photo year are far apart, drop one tier.
+- Photos found by search can be several years old, and fixtures like guardrails get replaced; when the sample year and the photo year are far apart, drop one tier.
 - A difference found by sampling must hold across three or more cities and two or more independent samples before it can be written into this section.
 
 ## Urban form

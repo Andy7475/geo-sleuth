@@ -1,6 +1,8 @@
 # Search: reverse image search, keyword image search, social media search
 
-Use at step 3, in parallel with lookup-table clues. In 5 of the 20 puzzles in the videos this step was the breakthrough, yet it costs the least.
+**A reverse image search uploads the picture. Ask the user first, every photo (SKILL.md, Privacy and safety).** Keyword search sends only the words you type.
+
+Use at step 3, after the local clues. In 5 of the 20 puzzles in the videos this step was the breakthrough. Those tests used other engines; this edition's Bing search has no measured hit rate yet.
 
 ## 1. Reverse image search
 
@@ -8,13 +10,14 @@ Use at step 3, in parallel with lookup-table clues. In 5 of the 20 puzzles in th
 # Make variants first: tight crop of a distinctive object / horizontal flip / grayscale enhancement / color-cast removal; rectify rephotographed material first
 uv run scripts/imgprep.py variants photo.jpg --box 300,120,900,760 --out-dir v/
 uv run scripts/imgprep.py variants photo.jpg --persp 312,140,880,95,905,770,290,720 --box ... --out-dir v/
-# Baidu image search + Yandex; each image gets a result screenshot and JSON
-uv run scripts/revimg.py photo.jpg v/*.jpg --out-dir rev/
+# After the user agrees: Bing Visual Search; each image gets a result screenshot and JSON. Metadata is stripped before sending
+uv run scripts/revimg.py photo.jpg v/*.jpg --out-dir rev/ --allow-upload
+uv run scripts/revimg.py v/box_crop.jpg --out-dir rev/ --allow-upload      # sends only the crop
 ```
 
-**Always open the result screenshots and look**: extracted text is only an aid; the scenes in similar images and the titles of source posts matter more. Baidu's similar images are also saved as a numbered contact sheet `<name>_baidu_similar.jpg` (the top-left cell is the query image; number i corresponds to the source page of JSON `similar[i]`). Look at it first: for near-duplicate photos of the same object or scene, the source page (Dianping, Douyin, Xiaohongshu) often gives the shop name or location tag directly.
+**Always open the result screenshots and look**: extracted text is only an aid; the scenes in similar images and the titles of source posts matter more. Similar images are also saved as a numbered contact sheet `<name>_bing_similar.jpg` (the top-left cell is the query image; number i corresponds to the source page of JSON `similar[i]`). Look at it first: for near-duplicate photos of the same object or scene, the source page often gives the shop name or location tag directly.
 
-**How to use place-name labels**: Baidu image search's "图中可能是…" ("the image may show…"), Yandex labels and the Lens AI overview are all candidates; count votes separately by level:
+**How to use place-name labels**: titles of similar images and the Lens AI overview are all candidates; count votes separately by level:
 - City level: count which city each crop and each engine named. The same city named by two different crops is more credible than "two contradictory specific places"; specific places that don't agree don't cancel the city they jointly point to.
 - Place level: when a label is the name of a residential compound, housing development, hotel or organization, get its coordinates with `poi.py` and check; this often gets you to the area in one step:
 
@@ -24,9 +27,9 @@ uv run scripts/poi.py "<compound name>" --region <cc>                           
 uv run scripts/tiles.py sheet --points pois.json --zoom 18 --out pois_sheet.jpg
 ```
 
-- When a label is the specific name of a common facility such as a school or residential compound, first open the "图片来源" ("image source") thumbnails to see whether it's the same place (one call): names on images of playgrounds or housing are mostly assembled by voting over similar images; if it isn't the same place, downgrade it to weak and don't bother getting coordinates.
+- When a label is the specific name of a common facility such as a school or residential compound, first open the source thumbnails to see whether it's the same place (one call): names on images of playgrounds or housing are mostly assembled by voting over similar images; if it isn't the same place, downgrade it to weak and don't bother getting coordinates.
 - **Facility-type words** in generic labels ("grain drying complex", "cement plant", "greenhouse") are useful: use them to look up where that industry is concentrated, for category inference and candidate areas.
-- When the label is generic ("blocks of housing", "city street", "school playground"), treat it only as weak evidence; if the whole image + one tight crop, one round in each of two engines, give only generic labels, stop; don't keep trying variants.
+- When the label is generic ("blocks of housing", "city street", "school playground"), treat it only as weak evidence; if the whole image + one tight crop, one round each, give only generic labels, stop; don't keep trying variants.
 
 | Situation | What to do | Source |
 |---|---|---|
@@ -34,18 +37,18 @@ uv run scripts/tiles.py sheet --points pois.json --zoom 18 --out pois_sheet.jpg
 | Stock photos may have been taken from the other side | Flip horizontally and search again | v010-5 (hit only after flipping) |
 | Rephotographed material, oblique shots | Perspective-rectify, remove glare | v004 |
 | Old photos with a yellow or purple cast | Remove the color cast or convert to grayscale | v010-6 |
-| One engine has no results | Switch engines: Baidu is best for Chinese web pages, Weibo, Baijiahao and scenic-area content; Yandex fills in building and street scenes and foreign content | v009 (Yandex found nothing, Baidu hit) |
+| Bing has no results | With the user's agreement try Google Lens, or ask them to try it; otherwise go on with geometry, infrastructure and keyword search | — |
 | The search UI language biases results | Google Lens with a Chinese UI favors similar buildings on Chinese sites; for foreign scenes switch to English or the local language | v004 |
 
-**Google Lens**: from the server's egress it demands a CAPTCHA, so the script doesn't do it. If you have a browser tool (such as Claude in Chrome, which uses the user's own browser), use it directly: Google Images home → search by image → upload. In tests it is often stronger than Baidu and Yandex, but keep its two result blocks apart:
+**Google Lens**: from the server's egress it demands a CAPTCHA, so the script doesn't do it. If the user agrees to upload to Google (US), and you have a browser tool (such as Claude in Chrome, which uses the user's own browser and Google account), use it directly: Google Images home → search by image → upload. It is often the strongest engine, but keep its two result blocks apart:
 - "Exact matches / pages that include this image": provenance evidence; usable.
 - "AI Overview": forces a place name out of similar-looking photos; a different crop of the same image can yield two places a dozen or so km apart. Treat it only as a candidate; it must be verified back at steps 6 and 7.
 
-Without a browser tool, when Baidu and Yandex both have no results and the frame shows a foreign landmark or object, ask the user to try Lens once in their own browser.
+Without a browser tool, when Bing has no results and the frame shows a foreign landmark or object, ask the user to try Lens once in their own browser.
 
 ### Keyword search in the local language
 
-Write queries in the local language as well as English. `revimg.py --query "<words>"` runs keyword search on Chinese engines only (Bing China, Baidu Images, Sogou Images); elsewhere use your general web and image search tools. Region packs describe which local engines and platforms work and how to phrase queries (`regions.py show <cc>`).
+Write queries in the local language as well as English. `revimg.py --query "<words>"` runs keyword search on Mojeek (UK, web pages), Qwant (France, images) and Bing (US, web pages); your general web and image search tools work too. Region packs describe which local engines and platforms work and how to phrase queries (`regions.py show <cc>`).
 
 ### After a hit
 
