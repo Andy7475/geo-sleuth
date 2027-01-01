@@ -3,11 +3,13 @@
 
 ## What leaves this computer, and where it goes
 
-The scripts can contact only the hosts in `scripts/_net.py` (`ALLOWED_HOSTS`, and `BROWSER_DOMAINS` for the search browser); any other host is refused.
+`config/network.json` lists which sites the scripts may contact: `block`, `allow`, and `browser` for the search browser. An entry covers a domain and its subdomains (`ru` covers every .ru site). Block wins over allow, and a site in neither list is refused.
 
 | What is sent | To | When |
 |---|---|---|
 | The photo or crops, as a new JPEG without metadata or file name | Microsoft Bing (US) | Only with `--allow-upload` |
+| The same kind of JPEG, with the user's Google Cloud login and project id | Google Cloud Vision (US company, global endpoint) | Only with `--allow-upload --engines google` |
+| Venue names, search words or a point | Wikimedia Commons, Openverse (US) | `refs.py` |
 | Search words | Mojeek (UK), Qwant (France), Bing (US) | `revimg.py --query` |
 | Place names | Nominatim (UK), Photon (Germany) | `poi.py` |
 | Search areas and place names | Overpass: `overpass.atownsend.org.uk` (UK) first when the area is inside Britain and Ireland; otherwise `overpass-api.de` (Germany), `overpass.private.coffee` (Austria) | `osm.py`, `gazetteer.py`, `board.py children` / `urban` |
@@ -22,7 +24,9 @@ The scripts can contact only the hosts in `scripts/_net.py` (`ALLOWED_HOSTS`, an
 | `doctor.py` | Environment checks, browser launch, optional endpoint probes; English fixes and JSON output |
 | `exif.py` | GPS, capture time, equivalent focal length, camera heading |
 | `imgprep.py` | zoom (enlarge to read text) / edges (four edges, four corners) / variants (image-search variants) / grid (split into tiles) / `piers` (brightness profile along a given row to find pixel columns of evenly spaced structures; outputs a check image) |
-| `revimg.py` | Bing reverse image search, only with `--allow-upload`; `--query` keyword search (Mojeek, Qwant Images, Bing) |
+| `codes.py` | Decodes QR codes and barcodes: web addresses, payment QR (merchant name and city), Wi-Fi names, product numbers; removes passwords and account numbers |
+| `refs.py` | Reference photos of a venue or a point from open collections, for `match.py --images` |
+| `revimg.py` | Reverse image search, only with `--allow-upload`: Bing, or Google Cloud Vision with the user's own project; `--query` keyword search (Mojeek, Qwant Images, Bing) |
 | `geo.py` | Coordinate conversion, bearing and distance, camera geometry (`range --hfov a:b` distance range), `line` alignment line, `intersect` sight-line intersection, `frame` computes the frame and occlusion before excluding, `spacing` pixel columns of evenly spaced structures × known polyline → solve for camera position (optionally scored jointly with the skyline) |
 | `poi.py` | Place names, residential compound names, housing development names, shop names → candidate coordinates; `--region <cc>` keeps results inside the country; `--sources osm,photon` asks both services; lists every same-name point |
 | `sun.py` | Sun position, shadow-length ratio, `locate` location band, `when` time, `street` street orientation, `facing` heading from lit faces, `dish` satellite dish |
@@ -34,13 +38,13 @@ The scripts can contact only the hosts in `scripts/_net.py` (`ALLOWED_HOSTS`, an
 | `evidence.py` | Evidence image: satellite image + camera-position wedge + comparison panels |
 | `intake.py` | Steps 0–3 in one command: exif + edge crops + variants + OCR on this computer; Bing reverse image search only with `--allow-upload`; outputs intake.md |
 | `ocr.py` | Reads text in the photo (Apple Vision, falls back to RapidOCR): full image + zoomed + tiles, merged; text read only after zooming is marked in `pass` |
-| `clues.py` | Lookup tables: country calling codes, driving side, overseas territories (`data/`); plates, area codes, admin hierarchy and other country tables from region packs (`--country`) |
+| `clues.py` | Lookup tables: country calling codes, driving side, overseas territories, country standards (sockets, currency, paper, emergency numbers), barcode prefixes (`data/`); plates, area codes, admin hierarchy and other country tables from region packs (`--country`) |
 | `regions.py` | Region packs: `list`, `show <cc>` (lookups, services, tips, clue index with line numbers), `lint` (pack contract) |
 | `refresh.py` | Maintainers: re-fetch the global tables and the China pack's tables from their sources |
 | `board.py` | Candidate board: candidates, clues, evidence likelihood ratios, exclusions (require a computed file), ranking, scan cost, next step, pre-conclusion check, generates result.json fields |
 | `gazetteer.py` | Admin-division gazetteer: lists all subdivisions (with bbox), built-up area extents, scan pages |
 | `sat_scan.py` | CLIP zero-shot scoring and ranking of satellite grid cells/candidate points (sports fields, factory buildings, silos, dams…), top-N thumbnails + heatmap |
-| `match.py` | Ranks the photo against candidate ground-level images: DINOv2 global similarity + SIFT inlier re-ranking; candidates can be rendered on the fly from panorama ids |
+| `match.py` | Ranks the photo against candidate ground-level images: DINOv2 global similarity (or `--method patch` for rooms) + SIFT inlier re-ranking; candidates can be rendered on the fly from panorama ids |
 | `geo.py bearings` | Camera position → bearing, angular width and distance of each outline in a GeoJSON; use with `sun.py compass` to compute the bearing first, then identify the structure |
 
 ## Coordinate systems (must be kept apart in China)
@@ -83,6 +87,7 @@ In China the same point differs by several hundred meters between WGS84 and GCJ-
 | Source | Good at | How to use |
 |---|---|---|
 | Bing Visual Search (US) | Buildings, landmarks, products; similar images with source sites. Bing states that uploads may be used to improve its image processing | `revimg.py --allow-upload`, after the user agrees |
+| Google Cloud Vision web detection (US) | Pages that contain the picture, similar images, labels | `revimg.py --engines google --allow-upload`, with the user's own project |
 | Google Lens | Recognizing "what this is" (species, car models, statues, attractions), often the strongest engine | Requests from a server's egress IP get challenged for verification; when you have a browser-control tool, use it in the user's browser; the AI Overview will confidently report a place name based on similar images |
 | Mojeek (UK), Qwant Images (France), Bing (US) | Keyword web and image search; Mojeek refuses some networks as automated | `revimg.py --query` |
 | Development photo albums on real-estate sites (Rightmove, Zoopla, Idealista, Zillow and local equivalents) | New housing developments, commercial complexes; albums include signboards | Web search the development name |

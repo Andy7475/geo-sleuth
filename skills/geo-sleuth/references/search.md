@@ -40,7 +40,18 @@ uv run scripts/tiles.py sheet --points pois.json --zoom 18 --out pois_sheet.jpg
 | Bing has no results | With the user's agreement try Google Lens, or ask them to try it; otherwise go on with geometry, infrastructure and keyword search | — |
 | The search UI language biases results | Google Lens with a Chinese UI favors similar buildings on Chinese sites; for foreign scenes switch to English or the local language | v004 |
 
-**Google Lens**: from the server's egress it demands a CAPTCHA, so the script doesn't do it. If the user agrees to upload to Google (US), and you have a browser tool (such as Claude in Chrome, which uses the user's own browser and Google account), use it directly: Google Images home → search by image → upload. It is often the strongest engine, but keep its two result blocks apart:
+**Google Cloud Vision** is Google's official interface for the same kind of matching. It returns pages that contain the picture, and similar images. Use it when the user
+agrees to send this photo to Google and has a Google Cloud project with the Vision API enabled. The project is billed per picture (first 1,000 a month free):
+
+```bash
+uv run scripts/revimg.py v/box_crop.jpg --out-dir rev/ --engines google --google-project <project id> --allow-upload
+```
+
+Google says these pictures are not stored or used for training. "Same picture" pages are provenance. "Partial" pages can hold a different photo, and even a different place, so open and compare them. Partial pages, similar images, related names and the label are leads only. Results on Chinese or Russian sites are listed but not opened.
+
+**TinEye (website, Canada)**: no script. It finds copies of the same picture. The user can upload there by hand, or you can in their browser after they agree to TinEye by name.
+
+**Google Lens (website)**: from the server's egress it demands a CAPTCHA, so the script doesn't do it. If the user agrees to upload to Google (US), and you have a browser tool (such as Claude in Chrome, which uses the user's own browser and Google account), use it directly: Google Images home → search by image → upload. It is often the strongest engine, but keep its two result blocks apart:
 - "Exact matches / pages that include this image": provenance evidence; usable.
 - "AI Overview": forces a place name out of similar-looking photos; a different crop of the same image can yield two places a dozen or so km apart. Treat it only as a candidate; it must be verified back at steps 6 and 7.
 
@@ -48,7 +59,7 @@ Without a browser tool, when Bing has no results and the frame shows a foreign l
 
 ### Keyword search in the local language
 
-Write queries in the local language as well as English. `revimg.py --query "<words>"` runs keyword search on Mojeek (UK, web pages), Qwant (France, images) and Bing (US, web pages); your general web and image search tools work too. Region packs describe which local engines and platforms work and how to phrase queries (`regions.py show <cc>`).
+Write queries in the local language as well as English. `revimg.py --query "<words>"` runs keyword search on Mojeek (UK, web pages), Qwant (France, images) and Bing (US, web pages); your general web and image search tools work too. Check that the titles match all your words: search engines often refuse an automated browser, and Bing sometimes answers it with results for one word only (a search for a named London hotel bar returned film posters). Treat such a page as a failed search. Region packs describe which local engines and platforms work and how to phrase queries (`regions.py show <cc>`).
 
 ### After a hit
 

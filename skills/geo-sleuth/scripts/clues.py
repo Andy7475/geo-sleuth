@@ -9,6 +9,10 @@ Global tables (data/):
   lookup calling-code +594      international calling code → country/region
   lookup driving-side left      countries that drive on the left; `driving-side --country Japan` → left
   lookup territories France     overseas territories/dependencies of France; `--continent "South America"` lists only that continent
+  lookup standards "plug=G currency=£ drive=left"   countries where every listed standard holds. Keys: plug (socket type A to O), currency,
+                                lang, script, calling, tld, drive, week (first day), clock (12h/24h), temp, paper, emergency, freq, voltage
+  lookup sockets                what each socket type looks like
+  lookup barcode 4006381333931  the GS1 organisation that issued the number (where the brand registered, not where it was sold)
 Region-pack tables (regions/<cc>/, see `regions.py list`):
   lookup <kind> <value> [--country cc]   kinds the packs declare, e.g. plate, area-code; without --country every pack with
                                 that kind is searched and matches from several countries are all returned; with --country only
@@ -45,10 +49,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import regions  # noqa: E402
+import standards  # noqa: E402
 
 DATA = Path(__file__).parent.parent / "data"
-GLOBAL_TABLES = ("calling_codes", "driving_side", "territories", "country_names")
-GLOBAL_KINDS = ("calling-code", "driving-side", "territories")
+GLOBAL_TABLES = ("calling_codes", "driving_side", "territories", "country_names", "country_standards", "gs1_prefixes")
+GLOBAL_KINDS = ("calling-code", "driving-side", "territories", "standards", "sockets", "barcode")
 
 CONTINENT_ZH = {"亚洲": ["Asia"], "欧洲": ["Europe"], "非洲": ["Africa"], "大洋洲": ["Oceania"], "北美洲": ["Northern America", "North America"],
                 "南美洲": ["South America"], "美洲": ["Americas"], "加勒比": ["Caribbean"], "中美洲": ["Central America"], "南极洲": ["Antarctica"]}
@@ -133,6 +138,33 @@ def lookup_territories(value: str, continent: str | None) -> dict:
                                            "note": f"{it['status']}; sovereign state {it['sovereign']}"} for it in items], src, fetched)
 
 
+def lookup_standards(value: str) -> dict:
+    meta = standards.meta()
+    src = "Unicode CLDR; Wikipedia (sources in data/README.md)"
+    try:
+        want = standards.parse(value)
+    except ValueError as e:
+        return _result("standards", value, [], src, meta["built"], str(e), status="not_applicable")
+    rows, unknown = standards.match(want)
+    note = "tables give the norm: hotels, old buildings and border areas differ, so use this to rank countries, not to exclude them"
+    if unknown:
+        note += f". Not listed because the table has no value for them: {', '.join(unknown[:12])}{' …' if len(unknown) > 12 else ''}"
+    return _result("standards", value, [{"country": r["name"], "note": f"sockets {r['plugs']}" if r["plugs"] else ""} for r in rows], src, meta["built"], note)
+
+
+def lookup_sockets(value: str | None) -> dict:
+    types = [t for t in standards.PLUG_SHAPES if not value or t in value.upper()]
+    return _result("sockets", value or "", [{"type": t, "note": standards.PLUG_SHAPES[t]} for t in types], "Wikipedia (sources in data/README.md)", standards.meta()["built"],
+                   "describe the wall socket before naming it; a plug or travel adapter is portable")
+
+
+def lookup_barcode(value: str) -> dict:
+    g = standards.gs1_lookup(value)
+    note = "where the brand registered the number, not where the product was made or sold" if g else "a barcode number has 8, 12, 13 or 14 digits"
+    return _result("barcode", value, [{"prefix": g["prefix"], "note": g["org"]}] if g else [], "Wikipedia, List of GS1 country codes", standards.meta()["built"], note,
+                   status=None if g else "not_applicable")
+
+
 # ---------------------------------------------------------------- region-pack lookups
 
 def lookup_region(kind: str, value: str, country: str | None) -> dict:
@@ -177,6 +209,12 @@ def cmd_lookup(args) -> None:
         res = lookup_driving_side(args.value, args.country)
     elif k == "territories":
         res = lookup_territories(args.value or "", args.continent)
+    elif k == "standards":
+        res = lookup_standards(args.value or "")
+    elif k == "sockets":
+        res = lookup_sockets(args.value)
+    elif k == "barcode":
+        res = lookup_barcode(args.value or "")
     elif k == "admin":
         res = lookup_admin(args.value, args.children, args.level, args.country, args.exact)
     else:
@@ -203,7 +241,7 @@ def cmd_lookup(args) -> None:
             print(f"  {m['country_code']}: {chain}" + (f"  [{m['level']}]" if m.get("level") else "") + ("  (unverified)" if m.get("unverified") else "")
                   + (f"  {m['note']}" if m.get("note") else ""))
         else:
-            print("  " + " / ".join(str(m.get(x)) for x in ("country", "side", "continent", "subregion", "utc") if m.get(x)) + (f"  {m['note']}" if m.get("note") else ""))
+            print("  " + " / ".join(str(m.get(x)) for x in ("type", "prefix", "country", "side", "continent", "subregion", "utc") if m.get(x)) + (f"  {m['note']}" if m.get("note") else ""))
     if len(res["matches"]) > args.limit:
         print(f"  … {len(res['matches'])} in total; raise --limit")
     if res["source"]:
@@ -217,8 +255,8 @@ def cmd_list(args) -> None:
             print(f"{name}: missing")
             continue
         m = json.loads(f.read_text(encoding="utf-8")).get("_meta", {})
-        src = m.get("source") or ["hand-compiled"]
-        print(f"{name}: {m.get('count')} entries, {f.stat().st_size // 1024} KB, fetched {m.get('fetched')}, source {src[0] if isinstance(src, list) else src}")
+        src = m.get("source") or m.get("sources") or ["hand-compiled"]
+        print(f"{name}: {m.get('count')} entries, {f.stat().st_size // 1024} KB, fetched {m.get('fetched') or m.get('built')}, source {src[0] if isinstance(src, list) else ', '.join(src) if isinstance(src, dict) else src}")
     for code, p in sorted(regions.packs().items()):
         for kind, spec in (p.get("lookups") or {}).items():
             try:

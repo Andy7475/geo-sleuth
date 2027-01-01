@@ -15,7 +15,7 @@ uv run skills/geo-sleuth/scripts/regions.py lint <cc>    # must print ok
 uv run skills/geo-sleuth/scripts/regions.py show <cc>    # what the agent will see
 ```
 
-A key that covers several places lists every one of them; never merge two places into one name. Global tables (calling codes, driving side, territories) stay in `data/`, each with `_meta` (source URL, fetch date, row count, licence) and a parser in `scripts/refresh.py`. Live queries use the shared `_net.py` helpers, and every host must be in its `ALLOWED_HOSTS`: UK first, then Europe, then the US, and no service run from China or Russia; add new sources to `references/data-sources.md`.
+A key that covers several places lists every one of them; never merge two places into one name. Global tables (calling codes, driving side, territories) stay in `data/`, each with `_meta` (source URL, fetch date, row count, licence) and a parser in `scripts/refresh.py`. Live queries use the shared `_net.py` helpers, and every site must be in the `allow` list of `config/network.json`; no service run from China or Russia may be added (see its `block` list); add new sources to `references/data-sources.md`.
 
 ## 3. A change to the core scripts
 
@@ -47,4 +47,4 @@ Open an issue with: your own photo (or a description if you would rather not pos
 
 ## Runtime checks
 
-Run `uv run skills/geo-sleuth/tests/test_runtime.py`, `test_board.py` and `test_regions.py` for offline regressions (routing, browser fallback, diagnostics, the candidate board, region packs); after changing `match.py` also run `test_match.py` (it installs OpenCV and torch but loads no model), and after changing `gazetteer.py` or a pack's admin data run `test_gazetteer.py`. The tests use only loopback HTTP and mocked service calls; they do not upload photos or download ML models. Use `doctor.py --network` separately for live reachability.
+Run `uv run skills/geo-sleuth/tests/test_runtime.py`, `test_board.py` and `test_regions.py` for offline regressions (routing, browser fallback, diagnostics, the candidate board, region packs); after changing the indoor tools, `board.py`, `revimg.py` or `refs.py` also run `test_indoor.py`; after changing `match.py` also run `test_match.py` (it installs OpenCV and torch but loads no model), and after changing `gazetteer.py` or a pack's admin data run `test_gazetteer.py`. The tests use only loopback HTTP and mocked service calls; they do not upload photos or download ML models. Use `doctor.py --network` separately for live reachability.

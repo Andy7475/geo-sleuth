@@ -38,8 +38,8 @@
 ---
 
 > [!IMPORTANT]
-> **This is a hardened fork of [Oldcircle/geo-sleuth](https://github.com/Oldcircle/geo-sleuth) that uses only UK, European and US services.**
-> Photos stay on your computer unless you agree to a Bing image search. See [What this fork changes](#what-this-fork-changes).
+> **This is a hardened fork of [Oldcircle/geo-sleuth](https://github.com/Oldcircle/geo-sleuth) that uses no Chinese or Russian services, and it also handles indoor photos.**
+> Photos stay on your computer unless you agree to a reverse image search. See [What this fork changes](#what-this-fork-changes).
 
 ## Quick start
 
@@ -57,13 +57,15 @@ On first use, ask the agent to run `doctor.py` from the installed skill’s `scr
 
 | | Original | This fork |
 |---|---|---|
-| Reverse image search | Uploads to Baidu (China) and Yandex (Russia) by default | Off by default. With `--allow-upload`: Bing (US) only |
+| Reverse image search | Uploads to Baidu (China) and Yandex (Russia) by default | Off by default. With `--allow-upload`: Bing (US), or Google Cloud Vision (US) with your own project |
+| Indoor photos | Same steps as outdoors | Separate workflow for rooms, venues and vehicles (see [Indoor photos](#indoor-photos)) |
+| Candidate ranking | A single candidate always scores 100% | Keeps a share for places not on the list, and counts clues of one origin once |
 | What is uploaded | The original file, or a copy with its GPS and camera data | A new JPEG: no metadata, no file name, at most 2000 px. `--crops-only` sends just a crop |
 | Keyword search | Bing China, Baidu, Sogou | Mojeek (UK), Qwant (France), Bing (US) |
 | Place search | 360 Maps, Baidu Maps, Nominatim | Nominatim (UK), Photon (Germany) |
 | Map data (Overpass) | Germany, Austria, Mail.ru (Russia) | UK server first for Britain and Ireland, then Germany, Austria |
 | Street view | Baidu, Google | Google (US) |
-| Network access | Any host | Only the hosts listed in [`_net.py`](skills/geo-sleuth/scripts/_net.py) |
+| Network access | Any host | Block and allow lists in [`config/network.json`](skills/geo-sleuth/config/network.json), by domain |
 | Search browser | Sandbox off, automation hidden | Sandbox on, throwaway profile, can reach only the three search engines |
 | Dependencies and models | Latest version on each install | Pinned by hash in `.lock` files, models pinned to a commit |
 | Text from photos and pages | Copied into the report as is | Cleaned, and marked as untrusted |
@@ -76,13 +78,26 @@ The full list of what is sent where is in [`references/data-sources.md`](skills/
 
 **Updating the pins.** Change the `exclude-newer` date in each script's header, run `uv lock --script <script>` and the tests, then commit the `.lock` files. Pins don't update themselves, so do this for security fixes.
 
+## Indoor photos
+
+For a hotel room, home, restaurant, shop, station, museum or vehicle interior, the agent follows [`references/indoor.md`](skills/geo-sleuth/references/indoor.md):
+
+1. Read QR codes, barcodes and text on your computer. Passwords, account numbers and personal names in codes are removed.
+2. Narrow the country with sockets, currency, paper size, driving side and other standards.
+3. Compare the room with reference photos of each candidate. `refs.py` finds them on Wikimedia Commons and Openverse, and `match.py --method patch` puts the most similar first.
+4. Accept a match only when at least three fixed features agree. The check fails if the same match also fits a rival venue, and warns if no rival was compared.
+
+The open photo collections have few pictures of ordinary hotels, flats and shops. For those the agent needs a web search or browser tool. No accuracy figures have been measured for indoor photos.
+
+This part is adapted from [indoor-geolocator](https://github.com/Andy7475/indoor-geolocator) by Alexander Ezharjan ([MIT](skills/geo-sleuth/licenses/indoor-geolocator.txt)).
+
 ## Why geo-sleuth
 
 - **One photo, one sentence.** Give your agent a photo and say *find where this photo was taken*. You get back the camera position, the direction it was facing, and a satellite evidence image.
 - **It works when there is nothing to read.** No sign, no plate, no landmark: OpenStreetMap geometry, elevation data, satellite tiles and street view carry the search on their own.
 - **Geometry instead of guesswork.** Pier spacing becomes a distance ruler, shadows become a bearing, a ridge line becomes a fingerprint that elevation data can be matched against.
 - **Every claim points at a file.** A conclusion has to name the command that ran in the session and the file it produced. Population and fame are not evidence.
-- **Scripts rank, the model judges.** Twenty single-purpose scripts search, score and sort; the model only picks among the top few.
+- **Scripts rank, the model judges.** Single-purpose scripts search, score and sort; the model only picks among the top few.
 - **One skill, every agent.** A standard Agent Skill — `SKILL.md` plus plain Python scripts — so the same folder runs in Claude Code, Codex, Cursor, Gemini CLI, OpenCode and GitHub Copilot.
 - **Answers carry an error radius.** Coordinates ± radius, the camera heading, an evidence image and a graded confidence.
 

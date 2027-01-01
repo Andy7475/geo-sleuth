@@ -15,7 +15,12 @@ Reverse image search sends the picture to a third party, so it does nothing with
 - bing: Bing Visual Search (Microsoft, US). Its upload box states that photos may be used to improve Bing's image processing.
 What is uploaded is a new JPEG (out_dir/upload/imageNN.jpg): pixels only, at most 2000 px, no EXIF, GPS or original file name.
 What the picture shows still identifies the place, and may show people, plates or documents.
-- Google Lens (US) is often stronger but asks for human verification, so the script doesn't do it; see references/search.md.
+- google: Cloud Vision web detection (Google, US), the official interface to Google's image matching; not the default. It needs the user's own
+  Google Cloud project with the Vision API enabled, and a `gcloud auth login`: --engines google --google-project <id> (or GOOGLE_CLOUD_PROJECT).
+  Each picture is one billable unit (first 1,000 a month free, then about $3.50 per 1,000; check the current price). Google says pictures sent this way
+  are not stored or used for training. The request goes to Google's global endpoint: this feature has no EU-only or US-only one.
+  It returns pages that contain the picture, similar images and a label. No thumbnails are loaded, so there is no contact sheet.
+- The Google Lens and Google Images websites ask for human verification, so the script doesn't use them; see references/search.md.
 
 Keyword search:
 - mojeek: web results (UK, own index). Refuses some networks as automated; that is reported as an error, not as "nothing found".
@@ -40,12 +45,15 @@ from __future__ import annotations
 import argparse
 from _browser import launch_browser, new_context
 from _image import ImageReadError, open_image, untrusted, upright, write_upload_copy
-from _net import fetch_bytes, PROXY_HELP
+from _net import check_url, curl_args, fetch_bytes, PROXY_HELP
 import asyncio
+import base64
 import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -54,7 +62,8 @@ from urllib.parse import parse_qs, quote, urlparse
 
 OWN = {"bing": ("bing.com", "bing.net", "microsoft.com", "live.com", "msn.com"), "mojeek": ("mojeek.com",),
        "qwant": ("qwant.com", "qwantjunior.com")}
-IMAGE_ENGINES = ("bing",)
+IMAGE_ENGINES = ("bing", "google")
+OPERATOR = {"bing": "Microsoft Bing (US), which may use it to improve its service", "google": "Google Cloud Vision (US)"}
 TEXT_URL = {"mojeek": "https://www.mojeek.com/search?q={q}", "qwant": "https://www.qwant.com/?q={q}&t=images",
             "bing": "https://www.bing.com/search?q={q}"}
 CHALLENGE = ("sending automated queries", "verify you are human", "unusual traffic", "solve the challenge", "one last step")
@@ -197,6 +206,42 @@ async def _bing(ctx, img: Path, shot: Path, sheet_n: int = 24, proxy: str | None
     return res
 
 
+def _vision(img: Path, project: str, proxy: str | None) -> dict:
+    """One Cloud Vision web-detection call. Addresses in the reply are recorded, never fetched."""
+    if not project:
+        return {"error": "no Google Cloud project: pass --google-project or set GOOGLE_CLOUD_PROJECT; nothing was uploaded", "sent": False}
+    try:
+        t = subprocess.run([shutil.which("gcloud") or "gcloud", "auth", "print-access-token"], capture_output=True, text=True, timeout=60)
+        token = t.stdout.strip() if t.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        token = ""
+    if not re.fullmatch(r"[\w.\-~+/=]+", token) or not re.fullmatch(r"[a-z0-9.:\-]+", project):
+        return {"error": "no Google Cloud access token (run `gcloud auth login`) or the project id is malformed; nothing was uploaded", "sent": False}
+    body = {"requests": [{"image": {"content": base64.b64encode(img.read_bytes()).decode()}, "features": [{"type": "WEB_DETECTION", "maxResults": 50}]}]}
+    req = img.with_suffix(".request.json")
+    req.write_text(json.dumps(body), encoding="utf-8")
+    try:        # the token goes in through stdin, so that it does not show in the process list
+        r = subprocess.run(["curl", "-q", "-sS", "--max-time", "60", *curl_args(proxy), "-K", "-", "-H", "Content-Type: application/json",
+                            "--data-binary", f"@{req}", check_url("https://vision.googleapis.com/v1/images:annotate")],
+                           input=f'header = "Authorization: Bearer {token}"\nheader = "x-goog-user-project: {project}"\n', capture_output=True, text=True, encoding="utf-8", timeout=70)
+    finally:
+        req.unlink(missing_ok=True)
+    try:
+        d = json.loads(r.stdout)
+        err = d.get("error") or (d.get("responses") or [{}])[0].get("error")
+    except ValueError:
+        return {"error": f"no usable reply from Cloud Vision (curl exit {r.returncode}); this does not count as searched with no result"}
+    if err:
+        return {"error": f"Cloud Vision: {untrusted(err.get('message'), 300)}"}
+    web = d["responses"][0].get("webDetection") or {}
+    strip = lambda s: re.sub(r"<[^>]+>", "", s or "")  # noqa: E731
+    return {"guess": [x["label"] for x in web.get("bestGuessLabels", []) if x.get("label")],
+            "entities": [{"name": x["description"], "score": round(x.get("score", 0), 2)} for x in web.get("webEntities", []) if x.get("description")],
+            "links": [{"title": strip(p.get("pageTitle")) or p["url"], "url": p["url"], "site": _site(p["url"]), "match": "same picture" if p.get("fullMatchingImages") else "partial (may be another photo)"}
+                      for p in web.get("pagesWithMatchingImages", []) if p.get("url")],
+            "similar": [{"thumb": None, "from": x["url"], "site": _site(x["url"]), "title": ""} for x in web.get("visuallySimilarImages", []) if x.get("url")]}
+
+
 async def _text(ctx, engine: str, query: str, shot: Path) -> dict:
     page = await ctx.new_page()
     try:
@@ -234,7 +279,7 @@ def _upload_path(img: Path, out_dir: Path, n: int = 1) -> Path:
 
 async def run(images: list[Path], engines: list[str], out_dir: Path, proxy: str | None,
               queries: list[str] | None = None, text_engines: list[str] | None = None,
-              sheet_n: int = 24, allow_upload: bool = False) -> list[dict]:
+              sheet_n: int = 24, allow_upload: bool = False, google_project: str = "") -> list[dict]:
     if images and engines and not allow_upload:
         raise PermissionError("reverse image search uploads the picture: pass --allow-upload after the user has agreed")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -251,7 +296,21 @@ async def run(images: list[Path], engines: list[str], out_dir: Path, proxy: str 
                        "guess": [], "links": []}
                 (out_dir / f"{name}_{eng}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
                 results.append(res)
-    if not queries and not any(uploads):
+    if "google" in engines:         # an API call, no browser
+        for img, name, up in zip(images, names, uploads):
+            if up is None:
+                continue
+            try:
+                res = await asyncio.to_thread(_vision, up, google_project, proxy)
+            except Exception as e:  # noqa: BLE001
+                res = {"error": str(e)[:300]}
+            res = {"guess": [], "links": [], **res, "image": str(img), "engine": "google"}
+            if res.pop("sent", True):       # unknown counts as sent
+                res["uploaded"] = str(up)
+            (out_dir / f"{name}_google.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+            results.append(res)
+        engines = [e for e in engines if e != "google"]
+    if not queries and not (engines and any(uploads)):
         return results
     from playwright.async_api import async_playwright
 
@@ -299,8 +358,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="*", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--engines", default="bing", help="reverse image search engines: bing")
-    ap.add_argument("--allow-upload", action="store_true", help="the user has agreed to send these pictures to Microsoft Bing; without it no picture leaves this computer")
+    ap.add_argument("--engines", default="bing", help="reverse image search engines: bing (default), google (needs the user's own Google Cloud project)")
+    ap.add_argument("--google-project", default=os.environ.get("GOOGLE_CLOUD_PROJECT", ""), help="Google Cloud project billed for --engines google")
+    ap.add_argument("--allow-upload", action="store_true", help="the user has agreed to send these pictures to the chosen engine; without it no picture leaves this computer")
     ap.add_argument("--query", action="append", help="keyword search, repeatable")
     ap.add_argument("--text-engines", default="mojeek,qwant,bing", help="keyword search engines, comma-separated")
     ap.add_argument("--proxy", default=os.environ.get("GEO_PROXY"), help=PROXY_HELP)
@@ -319,23 +379,25 @@ def main() -> None:
     if unknown:
         ap.error(f"unknown engine: {', '.join(unknown)} (image search: {', '.join(IMAGE_ENGINES)}; keyword search: {', '.join(TEXT_URL)})")
     if args.images and not args.allow_upload:
-        ap.error("reverse image search sends the picture to Microsoft Bing (US), which may use it to improve its service. "
+        ap.error(f"reverse image search sends the picture to {' and '.join(OPERATOR[e] for e in engines)}. "
                  "Ask the user, then add --allow-upload. Nothing was uploaded")
     results = asyncio.run(run(args.images, engines, args.out_dir, args.proxy, args.query, text_engines,
-                              args.similar_sheet, args.allow_upload))
+                              args.similar_sheet, args.allow_upload, args.google_project))
     for r in results:
         head = f"[{r['engine']}] {r['query'] if r.get('query') else Path(r['image']).name}"
         if r.get("error"):
             print(f"{head}  error: {r['error']}" + (f"  screenshot {r['screenshot']}" if r.get("screenshot") else ""))
             continue
-        print(f"{head}  screenshot {r['screenshot']}")
+        print(head + (f"  screenshot {r['screenshot']}" if r.get("screenshot") else ""))
+        if r.get("entities"):
+            print("   related names (not evidence on their own): " + ", ".join(untrusted(x["name"], 40) for x in r["entities"][:8]))
         for g in r["guess"][:2]:
             print(f"   guess: {untrusted(g, 160)}")
         links = [ln for ln in r["links"] if not any(w in ln["title"] for w in excl)]
         if excl and (len(links) < len(r["links"]) or any(w in r.get("text_head", "") for w in excl)):
             print(f"   note: exclude words appear in the results; {len(r['links']) - len(links)} hidden; they may still be visible in the screenshot")
         for ln in links[:8]:
-            print(f"   - {untrusted(ln['title'], 60)}  ({untrusted(ln['site'], 60)})")
+            print(f"   - {untrusted(ln['title'], 60)}  ({untrusted(ln['site'], 60)})" + (f"  {ln['match']}" if ln.get("match") else ""))
         if r.get("similar"):
             tally = ", ".join(f"{untrusted(s, 60)} {n}" for s, n in Counter(x["site"] for x in r["similar"]).most_common(6))
             print(f"   similar images: {len(r['similar'])} ({tally})" + (f"  contact sheet {r['similar_sheet']} (open it and look for the same object/scene)" if r.get("similar_sheet") else ""))

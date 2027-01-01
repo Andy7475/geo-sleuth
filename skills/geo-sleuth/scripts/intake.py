@@ -6,11 +6,11 @@
 # [tool.uv]
 # exclude-newer = "2026-12-17T00:00:00Z"   # with the .lock file: only releases at least two weeks old, checked by hash
 # ///
-"""Steps 0–3 of geolocation in one command: metadata, zoomed four edges and four corners, search variants, OCR, one report. Runs on this computer only.
+"""Steps 0–3 of geolocation in one command: metadata, zoomed four edges and four corners, search variants, OCR, QR codes and barcodes, one report. Runs on this computer only.
 With --allow-upload it also runs a reverse image search, which sends the photo and its crops to Microsoft Bing: ask the user first.
 
 Outputs (all in --out-dir):
-  exif.json  edges/  variants/  ocr.json ocr.png  rev/<name>_<engine>.png + .json  intake.md  intake.json
+  exif.json  edges/  variants/  ocr.json ocr.png  codes.json  rev/<name>_<engine>.png + .json  intake.md  intake.json
   work/<name>.png  only when the photo needs it: HEIC/WebP/... decoded, or an EXIF orientation applied. A lossless upright
                    copy with the original's EXIF (orientation reset); every step below then uses it, and intake.json "input"
                    records it. Metadata is always read from the original. Pixel coordinates are in the upright frame either way.
@@ -194,8 +194,12 @@ def main() -> None:
     def ocr():
         return _run([UV, "run", _script("ocr.py"), str(src), "--out", str(out / "ocr.json"), "--draw", str(out / "ocr.png")])
 
-    # Batch 1: metadata, edges, variants, OCR in parallel
-    with ThreadPoolExecutor(4) as ex:
+    def codes():
+        return _run([UV, "run", _script("codes.py"), str(src), "--out", str(out / "codes.json")])
+
+    # Batch 1: metadata, edges, variants, OCR, codes in parallel
+    with ThreadPoolExecutor(5) as ex:
+        f_codes = ex.submit(timed, "codes", codes)
         f_exif = ex.submit(timed, "exif", exif)
         f_edges = ex.submit(timed, "edges", edges)
         f_var = ex.submit(timed, "variants", variants)
@@ -203,6 +207,7 @@ def main() -> None:
         exif_res = f_exif.result()
         f_edges.result()
         f_var.result()
+        f_codes.result()
         if f_ocr:
             f_ocr.result()
     try:
@@ -243,6 +248,14 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
 
+    code_items, code_notes = [], []
+    if status.get("codes") == "ok":
+        try:
+            d = json.loads((out / "codes.json").read_text(encoding="utf-8"))
+            code_items, code_notes = d.get("codes", []), d.get("notes", [])
+        except Exception:  # noqa: BLE001
+            code_notes = ["codes.json could not be read"]
+
     # ---- report
     visual = ["edges", "variants"] + ([] if args.no_ocr else ["ocr"])
     failed = [k for k, v in status.items() if v != "ok"]
@@ -278,6 +291,17 @@ def main() -> None:
         L.append("Phone numbers, plates, proper names on road signs, issuing authorities: first `clues.py lookup`, then `board.py apply`.")
     else:
         L.append("No text read" + (f" (OCR {status.get('ocr')})" if status.get("ocr") != "ok" else ". Maybe there really is no text, or it's too small: zoom in by hand with imgprep.py zoom and look again"))
+    L += ["", "## QR codes and barcodes", ""]
+    if status.get("codes") != "ok":
+        L.append("Not done: the step failed (see Status). This is not \"no codes\".")
+    elif code_items:
+        for c in code_items:
+            facts = {k: v for k, v in c.items() if k not in ("raw", "display", "box", "method", "type", "kind", "note", "secret")}
+            L.append(f"- {untrusted(c.get('type'), 30)} {untrusted(c.get('kind'), 30)} at {c.get('box')}: {untrusted(c.get('display'), 160)}"
+                     + (f"; {untrusted(json.dumps(facts, ensure_ascii=False), 300)}" if facts else "") + (f" ({c['note']})" if c.get("note") else ""))
+    else:
+        L.append("None decoded. Small, blurred or tilted codes are missed: if you see one, zoom in with imgprep.py and run codes.py on the crop.")
+    L += [f"- note: {n}" for n in code_notes]
     L += ["", "## Reverse image search", ""]
     if args.no_rev:
         L.append("Not done: no picture left this computer. This is not \"searched, nothing found\". "
@@ -346,7 +370,7 @@ def main() -> None:
     for k, v in status.items():
         L.append(f"- {k}: {v}")
     (out / "intake.md").write_text("\n".join(x for x in L if x is not None), encoding="utf-8")
-    (out / "intake.json").write_text(json.dumps({"photo": str(photo), "input": work, "result": result, "exif": exif_json, "ocr": ocr_items, "rev": entries,
+    (out / "intake.json").write_text(json.dumps({"photo": str(photo), "input": work, "result": result, "exif": exif_json, "ocr": ocr_items, "codes": code_items, "rev": entries,
                                                  "votes": votes, "status": status, "timings": timings}, ensure_ascii=False, indent=1), encoding="utf-8")
     print("\n".join(L[:6]))
     print(f"-> {out / 'intake.md'} (read this)")

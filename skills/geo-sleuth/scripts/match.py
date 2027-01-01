@@ -23,6 +23,8 @@ Candidate source, pick one of three:
 
 Scoring:
   global descriptor DINOv2 (facebook/dinov2-small, CLS + patch mean) or CLIP (openai/clip-vit-base-patch32) cosine similarity;
+  --method patch compares DINOv2 patch by patch instead of one vector per image: for rooms, where only part of the scene is in both photos.
+  The indoor-geolocator project found it put three real photos of a room first among 15 look-alikes; that is one case, so still open the top of the sheet.
   --refine sift re-ranks the top --refine-top by SIFT + RANSAC inlier count (only inliers ≥ 15 count as geometric consistency).
   Rows below --refine-top keep inliers null and refined false: never refined, which is not the same as 0 matches.
   Final order: those with inliers by inlier count, the rest by global score. Scores are only for ordering; whether it is the same place still requires you to compare ≥3 invariant features.
@@ -33,13 +35,14 @@ Examples:
   match.py rank --query photo.jpg --panos panos.json --toward <lat,lon> --spread 15 --refine sift --top 10 --out ranked.json --sheet ranked.jpg
   match.py rank --query photo.jpg --query-box 200,100,900,700 --items around.index.json --spread-headings -30,0,30 --out r.json --sheet r.jpg
   match.py rank --query photo.jpg --images cands/ --method clip --out r.json
+  match.py rank --query room.jpg --images refs/pictures --method patch --out r.json --sheet r.jpg     # pictures from refs.py
   match.py index --images city_panos/ --out city.npz
 """
 from __future__ import annotations
 
 import argparse
 from _device import torch_device
-from _image import ImageReadError, find_images, open_image, open_photo, upright
+from _image import ImageReadError, find_images, open_image, open_photo, untrusted, upright
 from _net import PROXY_HELP
 from _net import model_proxy_env
 import glob
@@ -118,6 +121,14 @@ class Embedder:
             vs.append(im.crop((int(w * 0.4), 0, w, h)).resize((224, 224), Image.BICUBIC))
         return vs
 
+    def patches(self, ims: list[Image.Image], batch: int = 32):
+        """Yields the (patches, D) normalized patch vectors of each image, whole frame, one batch in memory at a time."""
+        with self.torch.no_grad():
+            for i in range(0, len(ims), batch):
+                x = _tensor([im.convert("RGB").resize((224, 224), Image.BICUBIC) for im in ims[i:i + batch]], IMNET, self.torch).to(self.dev)
+                f = self.model(pixel_values=x).last_hidden_state[:, 1:]
+                yield from (f / f.norm(dim=-1, keepdim=True)).float().cpu().numpy()
+
     def embed(self, ims: list[Image.Image], multi: bool = False, batch: int = 32) -> np.ndarray:
         """Returns (N, V, D): normalized vectors for the V views of each image."""
         views = [self._views(im, multi) for im in ims]
@@ -140,6 +151,14 @@ class Embedder:
         arr = np.concatenate(out, 0)
         nv = len(views[0]) if views else 1
         return arr.reshape(len(ims), nv, -1)
+
+
+def patch_similarity(q: np.ndarray, c: np.ndarray, keep: float = 0.5) -> float:
+    """Each patch of one image takes its best cosine match in the other; the better half is averaged, in both directions.
+    q, c: (patches, D), normalized. Adapted from indoor-geolocator (MIT, see licenses/indoor-geolocator.txt)."""
+    s = q @ c.T
+    best = [np.sort(s.max(axis=ax))[::-1] for ax in (1, 0)]
+    return float(sum(b[: max(1, int(len(b) * keep))].mean() for b in best) / 2)
 
 
 def sift_inliers(a: Image.Image, b: Image.Image, max_side: int = 1024,
@@ -260,7 +279,9 @@ def _load_candidates(args) -> tuple[list[dict], list[Image.Image]]:
         if not files:
             sys.exit(f"--images has no images: {args.images}")
         files, ims = _open_images(files)
-        return [{"id": f.stem, "file": str(f)} for f in files], ims
+        index = files[0].parent / "pictures.json"       # written by refs.py: title and source page per picture
+        info = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
+        return [{"id": f.stem, "file": str(f), "label": untrusted(info.get(f.stem, {}).get("title"), 80), "from": info.get(f.stem, {}).get("from", "")} for f in files], ims
     if args.items:
         items = json.loads(Path(args.items).read_text(encoding="utf-8"))
         if args.spread_headings:
@@ -321,7 +342,11 @@ def cmd_rank(args) -> None:
     methods = ["dino", "clip"] if args.method == "both" else [args.method]
     sims = np.zeros(len(ims))
     for m in methods:
-        emb = Embedder(m)
+        emb = Embedder("dino" if m == "patch" else m)
+        if m == "patch":
+            qp = next(emb.patches([q]))
+            sims += np.array([patch_similarity(qp, c) for c in emb.patches(ims)]) / len(methods)
+            continue
         qf = emb.embed([q], multi=True)[0]              # (V, D)
         cf = emb.embed(ims, multi=False)[:, 0]          # (N, D)
         s = (cf @ qf.T).max(axis=1)                     # each candidate takes its max similarity over the query's views
@@ -332,7 +357,7 @@ def cmd_rank(args) -> None:
         it = items[i]
         rows.append({"rank": rk + 1, "id": it.get("id"), "id_key": i, "file": it.get("file"), "score_global": round(float(sims[i]), 4),
                      "inliers": None, "matches": None, "refined": False, "heading": it.get("heading"), "wgs": it.get("wgs"),
-                     "road": it.get("road", ""), "date": it.get("date", ""), "label": it.get("label", "")})
+                     "road": it.get("road", ""), "date": it.get("date", ""), "label": it.get("label", ""), "from": it.get("from", "")})
     t1 = time.time()
     if args.refine != "none":
         top = rows[: args.refine_top]
@@ -352,7 +377,7 @@ def cmd_rank(args) -> None:
         pos = f"{r['wgs'][0]:.5f},{r['wgs'][1]:.5f}" if r.get("wgs") else (r.get("file") or "")
         print(f"{r['rank']:>3} {(r['inliers'] if r['inliers'] is not None else '-'):>7} {r['score_global']:>7.3f}  …{str(r['id'])[-10:]}"
               f" h{r['heading']:.0f} {pos} {r.get('road', '')}" if r.get("heading") is not None else
-              f"{r['rank']:>3} {(r['inliers'] if r['inliers'] is not None else '-'):>7} {r['score_global']:>7.3f}  {r['id']} {pos}")
+              f"{r['rank']:>3} {(r['inliers'] if r['inliers'] is not None else '-'):>7} {r['score_global']:>7.3f}  {r['id']} {pos} {r.get('label', '')}")
     strong = [r for r in out_rows if (r["inliers"] or 0) >= args.min_inliers]
     if args.refine != "none":
         if len(rows) > args.refine_top:              # inliers null / "-" means "not refined", not "0 matches" (issue #37)
@@ -407,7 +432,7 @@ def main() -> None:
     r.add_argument("--pitch", type=float, default=10)
     r.add_argument("--fov", type=float, default=80)
     r.add_argument("--max-candidates", type=int, default=400)
-    r.add_argument("--method", choices=["dino", "clip", "both"], default="dino")
+    r.add_argument("--method", choices=["dino", "clip", "both", "patch"], default="dino", help="patch: for indoor photos")
     r.add_argument("--refine", choices=["none", "sift"], default="sift")
     r.add_argument("--refine-top", type=int, default=30)
     r.add_argument("--min-inliers", type=int, default=15)

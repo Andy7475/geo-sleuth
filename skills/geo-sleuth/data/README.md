@@ -8,6 +8,8 @@ Global lookup tables. `clues.py lookup` reads the JSON in this directory; countr
 | `driving_side.json` | Driving side by country | [en.wikipedia.org/wiki/Left-_and_right-hand_traffic](https://en.wikipedia.org/wiki/Left-_and_right-hand_traffic) | 2026-10-08 | 241 | Derived from Wikipedia, CC BY-SA 4.0 |
 | `territories.json` | Overseas territories and dependencies | [en.wikipedia.org/wiki/List_of_dependent_territories](https://en.wikipedia.org/wiki/List_of_dependent_territories) | 2026-09-14 | 60 | Derived from Wikipedia, CC BY-SA 4.0 |
 | `country_names.json` | Chinese–English names and clue aliases; ISO codes for boundary lookup | Hand-compiled names; [Unicode CLDR codes](https://github.com/unicode-org/cldr-json/blob/main/cldr-json/cldr-localenames-full/main/en/territories.json) | See `_meta` | 249 codes | MIT (with this repository) |
+| `country_standards.json` | Socket types, mains voltage, currency, languages, calendar, clock, paper size, emergency numbers by country | [Unicode CLDR 49](https://github.com/unicode-org/cldr-json); Wikipedia: [Mains electricity by country](https://en.wikipedia.org/wiki/Mains_electricity_by_country), [Left- and right-hand traffic](https://en.wikipedia.org/wiki/Left-_and_right-hand_traffic), [Emergency numbers](https://en.wikipedia.org/wiki/List_of_emergency_telephone_numbers) | 2026-11-19 | 257 | CLDR fields: [Unicode License v3](https://www.unicode.org/license.txt). Wikipedia fields: CC BY-SA 4.0 |
+| `gs1_prefixes.json` | Barcode prefix → GS1 organisation that issued it | [en.wikipedia.org/wiki/List_of_GS1_country_codes](https://en.wikipedia.org/wiki/List_of_GS1_country_codes) | 2026-11-19 | 141 | Derived from Wikipedia, CC BY-SA 4.0 |
 
 Notes:
 
@@ -17,3 +19,5 @@ Notes:
 - This directory contains no OpenStreetMap data; `gazetteer.py` and `osm.py` query Overpass live.
 
 Source names and quoted source notes stay in their original language. Maintained annotations (including curated driving-side notes and unverified municipality hints) are in English; the agent explains source evidence in the user's language.
+
+`country_standards.json` and `gs1_prefixes.json` were built by the indoor-geolocator project (`tools/build_data.py` in that repository). `refresh.py` does not update them.
