@@ -14,11 +14,15 @@ Rules are written as code, not left to self-discipline:
 - Population and fame are not evidence: the prior is uniform by default (optionally by area); there is no by-population option.
 - Scan order is by "share ÷ pages": scan small districts first, put large districts last with a page cap.
 - When discriminating tests can't separate the candidates, next gives a definite next step instead of stalling.
+- Every level has an "unlisted" share: the answer may be a place nobody added, so a lone candidate never reaches 100%.
+- Clues with the same origin (`clue --group`) count once per candidate: the strongest one.
+- A photo comparison is recorded as `matched` and needs at least three named fixed features and the comparison file.
 
   init       create board.json
   add        add candidates (country/province/city/district/area/point); --from bulk-imports output of poi.py / gazetteer.py / osm.py geom
   children   use gazetteer.py to add every subdivision of an admin area as a candidate ("list the whole category first")
   clue       record a clue: seen / text read / inferred / computed
+  searched   record what was searched and how it went; a blocked or skipped search is not "nothing found"
   evidence   a clue's likelihood ratio for some candidates (>1 supports, <1 opposes)
   exclude    exclude a candidate (needs a computed file)
   scan-bbox  set a candidate's scan extent (built-up area); pages are counted from it
@@ -35,6 +39,8 @@ Rules are written as code, not left to self-discipline:
 
 Examples:
   board.py init --photo photo.jpg
+  board.py init --photo room.jpg --scene indoor            # next and check then use the indoor tests (references/indoor.md)
+  board.py clue "same bar counter as the venue's own photo" --kind match --status matched --file m.jpg --features "round bar; coffered oval ceiling; column with carved snake"
   board.py children <municipality or province name>       # all 38 districts become candidates, uniform prior
   board.py add --from pois.json --level area --parent <city>   # fine-level candidates (same-name campuses, OSM walled compounds) all go on the board; don't hand-pick
   board.py clue "bus yellow on top, green below; green rear stripe curves down" --kind livery --status observed --file bus_zoom.png
@@ -72,10 +78,12 @@ LEVEL_LABEL = {"country": "country", "admin1": "province/state", "admin2": "pref
 # Candidates with extent: exclusion scope must be <= evidence scope. Looking at one point on a road/area and excluding the whole of it is a mistake that recurred twice
 EXTENDED_LEVELS = {"district", "area", "road"}
 COVERS_MIN = 0.5  # --covers must cover at least this fraction of the candidate's extent before the whole candidate can be excluded
-STATUS = ["observed", "read", "inferred", "computed"]
+STATUS = ["observed", "read", "inferred", "computed", "matched"]
+VERIFIED = ("read", "computed", "matched")
+SEARCH_STATUS = ["results", "none", "blocked", "skipped"]
 # Likelihood ratio caps: inferences can only rank; only text read and computed results can move the score a lot
-LR_CAP = {"inferred": 3.0, "observed": 5.0, "read": 50.0, "computed": 50.0}
-GLOBAL_KINDS = ("calling-code", "driving-side", "territories")   # clues.py tables in data/, not region packs
+LR_CAP = {"inferred": 3.0, "observed": 5.0, "read": 50.0, "computed": 50.0, "matched": 50.0}
+GLOBAL_KINDS = ("calling-code", "driving-side", "territories", "standards")   # clues.py tables in data/, not region packs
 CHEAP_OPS = [
     ("plate/area-code/calling-code", "plate, area code or calling code readable → `clues.py lookup` + `board.py apply`"),
     ("terrain", "flat vs hill city in the image → `terrain.py view` or z13 satellite imagery per candidate to check terrain; one call rules out a batch"),
@@ -83,6 +91,14 @@ CHEAP_OPS = [
     ("municipal", "guardrails, street lights, bus stops, curb styles → street view of each candidate's built-up area (`gsv.py sheet --points`, or the street-view script the region pack names), one contact sheet per candidate"),
     ("network", "water/road network template → `tiles.py fetch --zoom 13` per candidate, compare river direction and number of bridges"),
     ("phenology", "vegetation + month → weak evidence only, can't exclude on its own"),
+]
+
+INDOOR_OPS = [
+    ("text/code", "every readable name, phone number, web address, licence or QR code → `codes.py`, `imgprep.py zoom`, then `poi.py \"<name>\" --city <city>`"),
+    ("standards", "sockets, currency, language, emergency numbers → `board.py apply --kind standards --value \"plug=G currency=£\"`; one standard never settles a country"),
+    ("view", "a window view is an outdoor photo → crop it and use the outdoor steps (references/indoor.md section 5)"),
+    ("branch", "the kind of venue is known → list every one in the town: `osm.py find --bbox <s,w,n,e> '[\"tourism\"=\"hotel\"]' --out v.json`, then `board.py add --from v.json --level point`"),
+    ("pictures", "photos of each candidate → `refs.py \"<venue> <town>\" --out-dir <new folder>` or your own web search, then `match.py rank --method patch --images <its pictures folder>`"),
 ]
 
 
@@ -162,7 +178,27 @@ def _inherited(b: dict, name: str, own_clues: set[str]) -> list[dict]:
     return list(best.values())
 
 
+def _one_per_group(b: dict, ev: list[dict]) -> list[dict]:
+    """Clues that share an origin (`clue --group`) are one observation: keep the strongest piece of evidence of each group."""
+    best: dict[str, dict] = {}
+    out = []
+    for e in ev:
+        g = b["clues"][e["clue"]].get("group")
+        if not g:
+            out.append(e)
+        elif g not in best or abs(math.log(max(e["lr"], 1e-9))) > abs(math.log(max(best[g]["lr"], 1e-9))):
+            best[g] = e
+    return out + list(best.values())
+
+
+def _unlisted(rows: list[dict]) -> float:
+    """Share held by places that are not on the board at this level."""
+    return max(0.0, 1.0 - sum(r["share"] for r in rows))
+
+
 def _scores(b: dict, level: str, prior_by: str) -> list[dict]:
+    """Ranked candidates of one level. Their shares add up to less than 1: the rest belongs to "unlisted", which has the prior of
+    the largest open candidate and no evidence."""
     rows = []
     for name, c in b["candidates"].items():
         if c["level"] != level:
@@ -173,15 +209,16 @@ def _scores(b: dict, level: str, prior_by: str) -> list[dict]:
         logit = math.log(prior) + math.log(max(c.get("prior", 1.0), 1e-9))
         ev = [e for e in b["evidence"] if e["candidate"] == name]
         ev += _inherited(b, name, {e["clue"] for e in ev})
+        ev = _one_per_group(b, ev)
         for e in ev:
             logit += math.log(max(e["lr"], 1e-9))
-        rows.append({"name": name, "logit": logit, "n_ev": len(ev),
-                     "n_verified": sum(1 for e in ev if b["clues"][e["clue"]]["status"] in ("read", "computed")),
+        rows.append({"name": name, "logit": logit, "prior": prior * max(c.get("prior", 1.0), 1e-9), "n_ev": len(ev),
+                     "n_verified": sum(1 for e in ev if b["clues"][e["clue"]]["status"] in VERIFIED),
                      "excluded": c.get("status") == "excluded", "c": c, "ev": ev})
     open_rows = [r for r in rows if not r["excluded"]]
     if open_rows:
         m = max(r["logit"] for r in open_rows)
-        z = sum(math.exp(r["logit"] - m) for r in open_rows)
+        z = sum(math.exp(r["logit"] - m) for r in open_rows) + math.exp(math.log(max(r["prior"] for r in open_rows)) - m)
         for r in open_rows:
             r["share"] = math.exp(r["logit"] - m) / z
     for r in rows:
@@ -216,7 +253,7 @@ def cmd_init(args, p: Path) -> None:
         sys.exit(f"{p} already exists (add --force to overwrite)")
     b = {"case": args.case or Path.cwd().name, "photo": args.photo, "created": datetime.now().isoformat(timespec="seconds"),
          "country": _country_code(args.country) if args.country else None,
-         "candidates": {}, "clues": {}, "evidence": [], "falsify": {}, "log": []}
+         "scene": args.scene, "candidates": {}, "clues": {}, "evidence": [], "searches": [], "falsify": {}, "log": []}
     _save(p, b)
     print(f"Created {p}" + (f" (country {b['country']})" if b["country"] else ""))
 
@@ -440,7 +477,14 @@ def cmd_clue(args, p: Path) -> None:
     b = _load(p)
     kid = f"K{len(b['clues']) + 1}"
     if args.status not in STATUS:
-        sys.exit(f"--status must be one of {STATUS}: observed=shape/color seen directly in the image, read=text/numbers read, inferred=inference (building about 8 floors, road going uphill), computed=computed by a script")
+        sys.exit(f"--status must be one of {STATUS}: observed=shape/color seen directly in the image, read=text/numbers read, inferred=inference (building about 8 floors, road going uphill), computed=computed by a script, matched=compared with a reference photo")
+    features = [f.strip() for f in (args.features or "").split(";") if f.strip()]
+    if args.status == "matched":
+        if len({f.lower() for f in features}) < 3:
+            sys.exit("--status matched needs --features with at least three different fixed features that agree, separated by ';' "
+                     "(window shape, ceiling, built-in furniture, the view). Fewer than three: use --status observed")
+        if not args.file or not Path(args.file).is_file():
+            sys.exit("--status matched needs --file pointing to the comparison image or ranking that shows the match")
     resolves = list(dict.fromkeys(getattr(args, "resolves", None) or []))
     output = args.file or ""
     if resolves:
@@ -455,12 +499,16 @@ def cmd_clue(args, p: Path) -> None:
     kind = _clue_kind(args.kind)
     b["clues"][kid] = {"text": args.text, "kind": kind, "status": args.status, "file": output,
                        "source": args.source or "", "used": False}
+    if args.group:
+        b["clues"][kid]["group"] = args.group
+    if features:
+        b["clues"][kid]["features"] = features
     if resolves:
         b["clues"][kid]["resolves"] = resolves
     _log(b, f"clue {kid} [{kind}/{args.status}] {args.text}" + (f"; resolves {', '.join(resolves)}" if resolves else ""))
     _save(p, b)
     cap = LR_CAP[args.status]
-    print(f"{kid} recorded. Status {args.status}: likelihood ratio cap {cap:g}" + (", can only rank, can't exclude" if args.status in ("inferred", "observed") else ", usable for exclude (still needs a computed file)"))
+    print(f"{kid} recorded. Status {args.status}: likelihood ratio cap {cap:g}" + (", can only rank, can't exclude" if args.status in ("inferred", "observed") else ", supports a candidate, can't exclude" if args.status == "matched" else ", usable for exclude (still needs a computed file)"))
 
 
 def _parse_lr(items: list[str] | None, default: float | None) -> list[tuple[str, float]]:
@@ -564,6 +612,17 @@ def cmd_exclude(args, p: Path) -> None:
     print(f"Excluded {cname}. Excluded candidates stay in the ledger; check looks back at them.")
 
 
+def cmd_searched(args, p: Path) -> None:
+    b = _load(p)
+    if args.status not in SEARCH_STATUS:
+        sys.exit(f"--status must be one of {SEARCH_STATUS}: none=it ran and found nothing, blocked=refused or unavailable, skipped=not done")
+    names = [_find(b, n) for n in args.for_ or []]
+    b.setdefault("searches", []).append({"what": args.what, "status": args.status, "for": names, "file": args.file or "", "why": args.why or ""})
+    _log(b, f"searched {args.what}: {args.status}" + (f" ({', '.join(names)})" if names else ""))
+    _save(p, b)
+    print("Recorded." + (" This route is still open: it says nothing about whether the place is there." if args.status in ("blocked", "skipped") else ""))
+
+
 def cmd_scan_bbox(args, p: Path) -> None:
     b = _load(p)
     cname = _find(b, args.name)
@@ -625,6 +684,8 @@ def cmd_rank(args, p: Path, quiet: bool = False) -> dict:
                   f"  {(f'{ratio:.4f}' if ratio is not None else '?'):>10}  {flag} {src if pages is not None else ''} {r['c'].get('note', '')[:30]}")
         if len(rows) > args.limit:
             print(f"  … {len(rows) - args.limit} more (raise --limit)")
+        if _unlisted(rows):
+            print(f"  {'(unlisted)':<14}{_unlisted(rows):>7.1%}  a place that is not on the board")
     if not out and not quiet:
         print("No candidates: run `board.py add` or `board.py children` first")
     return out
@@ -657,13 +718,21 @@ def cmd_next(args, p: Path) -> None:
     second = rows[1] if len(rows) > 1 else None
     unused = [k for k, c in b["clues"].items() if not c["used"]]
     print(f"Current frontier: {LEVEL_LABEL[lv]}, {len(rows)} not excluded; first {top['name']} {top['share']:.0%}"
-          + (f", second {second['name']} {second['share']:.0%}" if second else ""))
+          + (f", second {second['name']} {second['share']:.0%}" if second else "") + f", unlisted {_unlisted(rows):.0%}")
+    if top["n_ev"] and _unlisted(rows) > top["share"]:
+        print("The evidence speaks against every listed candidate: the place is probably not on the board. Add candidates before testing these further.")
     if unused:
         pending = ", ".join(f"{k}({b['clues'][k]['kind']})" for k in unused)
         print(f"Clues not used yet: {pending} → evidence or apply first")
-    separable = (not second) or (top["share"] >= 0.7 and top["share"] / max(second["share"], 1e-9) >= 3)
+    # the 70% is measured among the listed candidates; the unlisted share is printed above
+    separable = (not second) or (top["share"] / (1 - _unlisted(rows)) >= 0.7 and top["share"] / max(second["share"], 1e-9) >= 3)
     if separable and top["n_verified"] == 0 and second:
-        print(f"{top['name']} leads but has no verified evidence at all (read/computed); it's built from inferences only: do one cheap verification before scanning.")
+        print(f"{top['name']} leads but has no verified evidence at all (read/computed/matched); it's built from inferences only: do one cheap verification before scanning.")
+    indoor = b.get("scene") == "indoor"
+    if separable and indoor and lv == "point":
+        print(f"→ Ready to verify {top['name']}: write the falsification condition (`board.py falsify`), collect its photos and those of its closest rival, and compare both the same way:")
+        print(f"  {dict(INDOOR_OPS)['pictures']}; rules in references/indoor.md section 4.")
+        return
     if separable:
         pages, src = _cost_of(top["c"], args)
         print(f"→ Ready to narrow/scan: {top['name']} ({src}, about {pages if pages is not None else '?'} pages).")
@@ -681,9 +750,12 @@ def cmd_next(args, p: Path) -> None:
     tips = (pk or {}).get("tips") or {}
     if pk:
         print(f"  (region pack {pk['code']}: `regions.py show {pk['code'].lower()}` lists its lookups, services and clue index)")
-    for kind, tip in [(k, tips.get(k, t)) for k, t in CHEAP_OPS]:
+    for kind, tip in INDOOR_OPS if indoor else [(k, tips.get(k, t)) for k, t in CHEAP_OPS]:
         mark = "(you already have a clue of this kind; record evidence)" if any(k in kinds_have for k in kind.split("/")) else ""
         print(f"  - {kind}: {tip} {mark}")
+    if indoor:
+        print("→ All done and still can't separate: report the level they share (town, district) as the answer and the leader as an unverified lead.")
+        return
     print("→ All cheap tests done and still can't separate: don't stop. Scan in \"share ÷ pages\" order, finish the small ones first, set a page cap on the large ones:")
     order = []
     for r in rows:
@@ -788,6 +860,28 @@ def _skip_hint(b: dict, name: str) -> str | None:
             f"its evidence never reaches the {lv} ranking: {where}")
 
 
+def _check_matches(b: dict, rows: list[dict], lv: str) -> bool:
+    """A photo match at venue level means little until the closest rival went through the same comparison: venues of one chain,
+    group or supplier share furniture and fittings. False when the match also fits a rival."""
+    top = rows[0]
+    hits = [e for e in top["ev"] if b["clues"][e["clue"]]["status"] == "matched" and e["lr"] > 1]
+    if lv != "point" or not hits:
+        return True
+    rivals = {r["name"] for r in rows[1:]} | {n for n, c in b["candidates"].items() if c["level"] == lv and c.get("status") == "excluded"}
+    same = sorted({e["candidate"] for e in b["evidence"] if e["candidate"] in rivals and e["lr"] > 1 and b["clues"][e["clue"]]["status"] == "matched"})
+    if same:
+        print(f"  FAIL the photo match also fits {', '.join(same)}: the features are a shared design, not this venue → record the match for the area or group "
+              f"that contains them, and look for a feature only one of them has (the view, the room shape, local art)")
+        return False
+    compared = {e["candidate"] for e in b["evidence"] if e["candidate"] in rivals and e["lr"] < 1 and e.get("file")} | \
+        {n for s in b.get("searches", []) if s["status"] in ("results", "none") and s.get("file") for n in s["for"] if n in rivals}
+    if not compared:
+        print(f"  WARN {top['name']} is supported by a photo match, but no rival was compared → compare the closest rival the same way, or report building level as medium at most")
+    else:
+        print(f"  ok   rivals compared: {', '.join(sorted(compared))}")
+    return True
+
+
 def cmd_check(args, p: Path) -> None:
     b = _load(p)
     ok = True
@@ -827,9 +921,12 @@ def cmd_check(args, p: Path) -> None:
         top = rows[0]
         if top["n_verified"] == 0:
             ok = False
-            print(f"  FAIL main answer {top['name']} has no read/computed evidence, only observations and inferences: you can't claim this level or finer")
+            print(f"  FAIL main answer {top['name']} has no read/computed/matched evidence, only observations and inferences: you can't claim this level or finer")
         else:
             print(f"  ok   main answer {top['name']}: {top['n_ev']} pieces of evidence, {top['n_verified']} verified")
+        if _unlisted(rows) >= 0.15:
+            print(f"  WARN {_unlisted(rows):.0%} of the share belongs to places not on the board → add the alternatives, or state this in the conclusion")
+        ok = _check_matches(b, rows, lv) and ok
         weak = [r["name"] for r in rows[1:] if r["share"] >= 0.15]
         if weak:
             print(f"  WARN alternatives with share ≥15% remain: {', '.join(weak)} → write them into alternatives with a discriminating test; no midpoint")
@@ -845,8 +942,13 @@ def cmd_check(args, p: Path) -> None:
             names = sorted({n for n, _ in down})
             print(f"  NOTE candidates down-weighted by inference but not excluded: {', '.join(names[:10])} → when no candidate matches, look back at these first")
     for k, c in b["clues"].items():
-        if c["status"] in ("read", "computed") and not c.get("file"):
+        if c["status"] in VERIFIED and not c.get("file"):
             print(f"  WARN {k} is {c['status']} but has no file: text read needs a zoomed image, computed results need an output file")
+    shut = [f"{s['what']} ({s['status']})" for s in b.get("searches", []) if s["status"] in ("blocked", "skipped")]
+    if shut:
+        print(f"  NOTE searches that did not run: {'; '.join(shut)} → list them under what was not checked; they are not \"nothing found\"")
+    elif not b.get("searches"):
+        print("  NOTE no search coverage recorded → `board.py searched \"<what>\" --status results|none|blocked|skipped`")
     # fine-level answer needs the evidence image the Output section asks for
     fine = [n for n, c in b["candidates"].items() if c["level"] in ("area", "road", "point") and c.get("status") != "excluded"
             and any(e["candidate"] == n and e["lr"] > 1 for e in b["evidence"])]
@@ -880,6 +982,7 @@ def cmd_report(args, p: Path) -> None:
     if lv:
         rows = [r for r in _scores(b, lv, args.prior_by) if not r["excluded"]]
         top = rows[0]
+        rep["unlisted_share"] = round(_unlisted(rows), 3)
         rep["main"] = {"level": lv, "name": top["name"], "share": round(top["share"], 3),
                        "evidence": [{"clue": b["clues"][e["clue"]]["text"], "status": b["clues"][e["clue"]]["status"],
                                      "lr": e["lr"], "why": e["why"], "file": e["file"], **({"via": e["via"]} if e.get("via") else {})}
@@ -887,7 +990,8 @@ def cmd_report(args, p: Path) -> None:
         for r in rows[1:]:
             if r["share"] >= 0.05:
                 rep["alternatives"].append({"name": r["name"], "share": round(r["share"], 3),
-                                            "how_to_separate": "run one cheap test on both together (terrain/livery/municipal fixtures/water template), or scan the first 3 pages of each built-up area"})
+                                            "how_to_separate": "compare photos of both the same way: the view, room shape, ceiling, built-in features" if b.get("scene") == "indoor" else
+                                            "run one cheap test on both together (terrain/livery/municipal fixtures/water template), or scan the first 3 pages of each built-up area"})
         rep["unexamined"] = _unseen(rows, lv)
     rep["level_gaps"] = [h for n, c in b["candidates"].items() if c.get("status") != "excluded"
                          and any(e["candidate"] == n and e["lr"] > 1 for e in b["evidence"]) for h in [_skip_hint(b, n)] if h]
@@ -896,6 +1000,7 @@ def cmd_report(args, p: Path) -> None:
             ex = c.get("excluded_by", {})
             rep["excluded"].append({"name": name, "clue": b["clues"].get(ex.get("clue"), {}).get("text", ""),
                                     "computed": ex.get("computed"), "why": ex.get("why", "")})
+    rep["search_coverage"] = b.get("searches", [])
     rep["unused_clues"] = [c["text"] for c in b["clues"].values() if not c["used"]]
     rep["downweighted_not_excluded"] = sorted({e["candidate"] for e in b["evidence"] if e["lr"] < 1
                                                and b["clues"][e["clue"]]["status"] in ("inferred", "observed")
@@ -1020,7 +1125,7 @@ def cmd_apply(args, p: Path) -> None:
     kid = args.clue
     if not kid:
         kid = f"K{len(b['clues']) + 1}"
-        b["clues"][kid] = {"text": f"{args.kind} {args.value}", "kind": args.kind, "status": "read",
+        b["clues"][kid] = {"text": f"{args.kind} {args.value}", "kind": args.kind, "status": "observed" if args.kind == "standards" else "read",
                            "file": args.file or "", "source": d.get("source", ""), "used": False}
     if not matches:
         what = {"unsupported": "Lookup not supported",
@@ -1029,7 +1134,9 @@ def cmd_apply(args, p: Path) -> None:
         print(f"{what}: {d.get('note', '')}. Clue {kid} recorded, no evidence added.")
         _save(p, b)
         return
-    lr = args.lr
+    lr = args.lr or 20.0
+    if args.kind == "standards":     # a norm with exceptions, seen rather than read: never more than the clue's own cap
+        lr = min(args.lr or 5.0, LR_CAP[b["clues"][kid]["status"]])
     touched: dict[tuple[str, str], None] = {}
     why = f"lookup {args.kind}={args.value}"
 
@@ -1115,6 +1222,7 @@ def main() -> None:
     i.add_argument("--photo", required=True)
     i.add_argument("--case")
     i.add_argument("--force", action="store_true")
+    i.add_argument("--scene", choices=["outdoor", "indoor"], default="outdoor", help="indoor: next and check use the tests for rooms and venues")
     i.add_argument("--country", help="country context when it's already known (code or name): region-pack lookups use only that pack")
 
     co = sub.add_parser("country", help="set the country context (code or name; 'none' clears it)")
@@ -1140,12 +1248,21 @@ def main() -> None:
 
     c = sub.add_parser("clue")
     c.add_argument("text")
-    c.add_argument("--kind", required=True, help="plate/area-code/text/livery/terrain/sun/infra/vegetation/network/municipal/ip/hint/…; infrastructure is an alias for infra")
+    c.add_argument("--kind", required=True, help="match/standards/code/plate/area-code/text/livery/terrain/sun/infra/vegetation/network/municipal/ip/hint/…; infrastructure is an alias for infra")
     c.add_argument("--status", required=True, help="/".join(STATUS))
     c.add_argument("--file", help="zoomed image, script output")
     c.add_argument("--source", help="where in the image, who said it")
     c.add_argument("--resolves", action="append", metavar="CLUE_ID",
                    help="earlier clue actually tested by this computed result; repeatable, requires --status computed and an existing --file")
+    c.add_argument("--group", help="origin shared with other clues (same sign, same web page, same décor): only the strongest clue of a group counts per candidate")
+    c.add_argument("--features", help="for --status matched: at least three fixed features that agree, separated by ';'")
+
+    se = sub.add_parser("searched", help="record a search and its outcome, including those that did not run")
+    se.add_argument("what", help="what was searched, where, with which words")
+    se.add_argument("--status", required=True, help="/".join(SEARCH_STATUS))
+    se.add_argument("--for", dest="for_", action="append", help="candidate this search was about, repeatable")
+    se.add_argument("--file", help="output of the search")
+    se.add_argument("--why", help="reason it was blocked or skipped")
 
     e = sub.add_parser("evidence")
     e.add_argument("--clue", required=True)
@@ -1191,12 +1308,12 @@ def main() -> None:
     rp.add_argument("--merge", help="merge into an existing result.json")
 
     ap_ = sub.add_parser("apply", help="lookup clues add candidates and evidence automatically (clues.py)")
-    ap_.add_argument("--kind", required=True, help="calling-code/driving-side/territories, or a region-pack kind (plate, area-code, …: `regions.py list`)")
+    ap_.add_argument("--kind", required=True, help="calling-code/driving-side/territories/standards, or a region-pack kind (plate, area-code, …: `regions.py list`)")
     ap_.add_argument("--country", help="restrict region-pack lookups to this country (default: the board's country, else every pack)")
     ap_.add_argument("--value", required=True)
     ap_.add_argument("--clue", help="id of an already recorded clue; if omitted, a new read clue is created")
     ap_.add_argument("--file", help="zoomed image the text was read from")
-    ap_.add_argument("--lr", type=float, default=20.0)
+    ap_.add_argument("--lr", type=float, help="likelihood ratio for the matches (default 20; standards 5)")
 
     mv = sub.add_parser("move", help="put a candidate under another candidate (e.g. a point under its road); evidence stays with it")
     mv.add_argument("name")
@@ -1210,7 +1327,7 @@ def main() -> None:
     fn = {"init": cmd_init, "add": cmd_add, "children": cmd_children, "clue": cmd_clue, "evidence": cmd_evidence,
           "exclude": cmd_exclude, "scan-bbox": cmd_scan_bbox, "urban": cmd_urban, "falsify": cmd_falsify,
           "rank": cmd_rank, "next": cmd_next, "check": cmd_check, "report": cmd_report, "apply": cmd_apply, "log": cmd_log,
-          "country": cmd_country, "move": cmd_move}
+          "country": cmd_country, "move": cmd_move, "searched": cmd_searched}
     fn[args.cmd](args, p)
 
 

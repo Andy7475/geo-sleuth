@@ -1,47 +1,64 @@
-"""HTTP helpers shared by service clients, and the list of hosts this skill may contact.
+"""HTTP helpers shared by service clients, and the check on which sites this skill may contact.
 
-Every request goes through check_url() first. A host that is not listed below is refused, so a new or changed
-endpoint has to be added here, where it can be reviewed. Services are in the UK, Europe or the US only.
+Every request goes through check_url() first. The block and allow lists are in config/network.json. An entry covers
+a domain and its subdomains, block wins over allow, and a site in neither list is refused.
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
+import re
 import subprocess
 from urllib.parse import urlsplit
 
 PROXY_HELP = "proxy URL or 'direct'"
+CONFIG = Path(__file__).resolve().parent.parent / "config" / "network.json"
+_ENTRY = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*")
 
-# Exact host names the scripts may fetch from: host -> operator
-ALLOWED_HOSTS = {
-    "overpass.atownsend.org.uk": "Overpass, Britain and Ireland only (UK, OSM volunteer)",
-    "overpass-api.de": "Overpass (Germany, FOSSGIS)",
-    "overpass.private.coffee": "Overpass (Austria, Private.coffee)",
-    "nominatim.openstreetmap.org": "place search (OpenStreetMap Foundation, UK)",
-    "photon.komoot.io": "place search (Germany, komoot)",
-    "mt1.google.com": "satellite tiles (US, Google)",
-    "maps.googleapis.com": "Street View lookup (US, Google)",
-    "streetviewpixels-pa.googleapis.com": "Street View images (US, Google)",
-    "www.google.com": "Street View coverage (US, Google)",
-    "server.arcgisonline.com": "satellite tiles (US, Esri)",
-    "s3.amazonaws.com": "elevation tiles (US, Amazon)",
-    "huggingface.co": "model weights (US, Hugging Face)",
-    "www.bing.com": "image and keyword search (US, Microsoft)",
-    "www.qwant.com": "keyword image search (France, Qwant)",
-    "www.mojeek.com": "keyword search (UK, Mojeek)",
-    "en.wikipedia.org": "lookup table source, refresh.py only (US, Wikimedia)",
-    "zh.wikipedia.org": "lookup table source, refresh.py only (US, Wikimedia)",
-    "raw.githubusercontent.com": "lookup table source, refresh.py only (US, GitHub)",
-}
 
-# Domains the reverse-search browser may load from, subdomains included; everything else is blocked
-BROWSER_DOMAINS = ("bing.com", "bing.net", "qwant.com", "mojeek.com")
+def load_config(path: Path = CONFIG) -> tuple[frozenset[str], frozenset[str], tuple[str, ...]]:
+    """(block, allow, browser) domains. A missing file, list or a malformed entry stops the script: a typo must not open or drop a rule."""
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        lists = [[str(k).strip().lower() for k in cfg[name] if not k.startswith("_")] for name in ("block", "allow", "browser")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise SystemExit(f"Cannot read {path}: {type(e).__name__}: {e}. It needs the lists block, allow and browser.") from None
+    for name, entries in zip(("block", "allow", "browser"), lists):
+        bad = [e for e in entries if not (_ENTRY.fullmatch(e) or (e == "*" and name == "allow"))]
+        if bad:
+            raise SystemExit(f"{path}: {name} has entries that are not domains: {', '.join(bad)}. Write ru or example.com, without https://, *. or a path.")
+    return frozenset(lists[0]), frozenset(lists[1]), tuple(lists[2])
+
+
+BLOCK, ALLOW, BROWSER_DOMAINS = load_config()
+
+
+def _listed(host: str, domains) -> bool:
+    """True if host is one of the domains or a subdomain of one."""
+    parts = host.split(".")
+    return any(".".join(parts[i:]) in domains for i in range(len(parts)))
+
+
+def is_blocked(host: str) -> bool:
+    return _listed(host.lower().rstrip("."), BLOCK)
+
+
+def is_allowed(host: str) -> bool:
+    """Block wins. "*" in allow covers public host names only, never an IP address or a local name."""
+    host = host.lower()
+    if not _ENTRY.fullmatch(host) or is_blocked(host):
+        return False
+    public = "." in host and not host.rsplit(".", 1)[1].isdigit() and not host.endswith((".local", ".internal", ".localhost", ".lan"))
+    return _listed(host, ALLOW) or ("*" in ALLOW and public)
+
 
 # Offline tests put a loopback "host:port" here; empty in normal use
 _TEST_HOSTS: set[str] = set()
 
 
 class BlockedHost(RuntimeError):
-    """The URL is not https, or its host is not on the list."""
+    """The URL is not https, or its host is blocked or not allowed."""
 
 
 def check_url(url: str) -> str:
@@ -53,8 +70,9 @@ def check_url(url: str) -> str:
         raise BlockedHost("refused a malformed URL") from None
     if u.netloc in _TEST_HOSTS:
         return url
-    if u.scheme != "https" or u.username is not None or port not in (None, 443) or host not in ALLOWED_HOSTS:
-        raise BlockedHost(f"refused {u.scheme or '?'}://{host or '?'}: not an approved https host (see ALLOWED_HOSTS in _net.py)")
+    if u.scheme != "https" or u.username is not None or port not in (None, 443) or not is_allowed(host):
+        why = "on the block list" if is_blocked(host) else "not an approved https host"
+        raise BlockedHost(f"refused {u.scheme or '?'}://{host or '?'}: {why} (see config/network.json)")
     return url
 
 
@@ -67,7 +85,7 @@ def browser_may_load(url: str) -> bool:
     if u.scheme in ("data", "blob", "about"):
         return True
     host = (u.hostname or "").lower()
-    return u.scheme in ("https", "wss") and any(host == d or host.endswith("." + d) for d in BROWSER_DOMAINS)
+    return u.scheme in ("https", "wss") and _listed(host, BROWSER_DOMAINS) and not is_blocked(host)
 
 
 def resolve_proxy(proxy: str | None = None) -> str | None:

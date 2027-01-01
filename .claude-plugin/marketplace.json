@@ -9,7 +9,7 @@
     {
       "name": "geo-sleuth",
       "source": "./",
-      "description": "Find where a photo was taken: OpenStreetMap geometry, elevation skylines, satellite imagery and street view, reported as coordinates, an error radius and evidence images. Hardened UK/Europe/US edition: photos stay on your computer unless you agree to an upload.",
+      "description": "Find where a photo was taken, outdoors or indoors: OpenStreetMap geometry, elevation skylines, satellite imagery and street view, reported as coordinates, an error radius and evidence images. Hardened edition: no Chinese or Russian services, and photos stay on your computer unless you agree to an upload.",
       "category": "research",
       "homepage": "https://github.com/Andy7475/geo-sleuth"
     }

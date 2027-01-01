@@ -1351,7 +1351,7 @@ class WorkingCopyTests(unittest.TestCase):
 
 
 class HostListTests(unittest.TestCase):
-    """No script can contact a host outside _net.ALLOWED_HOSTS."""
+    """No script can contact a host that config/network.json blocks or doesn't allow."""
 
     SCRIPTS = Path(_net.__file__).parent
 
@@ -1368,9 +1368,31 @@ class HostListTests(unittest.TestCase):
     def test_no_script_names_another_host(self):
         for f in self.SCRIPTS.glob("*.py"):
             for host in re.findall(r"https?://([A-Za-z0-9.\-]+\.[a-z]{2,})", f.read_text(encoding="utf-8")):
-                self.assertIn(host, {*_net.ALLOWED_HOSTS, "github.com"}, f.name)      # github.com: the project address in a User-Agent
-        for host in _net.ALLOWED_HOSTS:
-            self.assertFalse(host.endswith((".cn", ".ru", ".su", ".hk", ".by")) or any(w in host for w in ("baidu", "bdimg", "yandex", "sogou", "so.com", "mail.ru", "vk.com", "amap", "qq.com")), host)
+                self.assertTrue(host == "github.com" or _net.is_allowed(host), f"{f.name}: {host}")      # github.com: the project address in a User-Agent
+        for host in (*_net.ALLOW, *_net.BROWSER_DOMAINS):
+            self.assertFalse(_net.is_blocked(host), host)
+
+    def test_block_and_allow_work_on_domains_and_block_wins(self):
+        for host in ("shop.example.ru", "ru.wikipedia.org.cn", "image.baidu.com", "yandex.com", "xn--e1afmkfd.xn--p1ai", "map.qq.com"):
+            self.assertTrue(_net.is_blocked(host), host)
+        for host in ("guru.example", "notbaidu.com", "cn.example.com", "peru.travel"):
+            self.assertFalse(_net.is_blocked(host), host)
+        self.assertTrue(_net.is_allowed("thumb.wikimedia.org") and not _net.is_allowed("wikimedia.org.evil.example") and not _net.is_allowed("notbing.com"))
+        with patch.object(_net, "ALLOW", frozenset({"*", "maps.example.ru"})):
+            self.assertTrue(_net.is_allowed("any.example.com"))
+            for host in ("maps.example.ru", "baidu.com", "127.0.0.1", "localhost", "169.254.169.254", "metadata.google.internal", "yandex.com.", ""):
+                self.assertFalse(_net.is_allowed(host), host)
+
+    def test_a_broken_config_stops_the_script(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "network.json"
+            for text in ("{", "[]", '{"allow": {}, "browser": {}}', '{"block": {"*.ru": ""}, "allow": {}, "browser": {}}', '{"block": {}, "allow": {"https://a.com": ""}, "browser": {}}',
+                         '{"block": {}, "allow": {}, "browser": {"*": ""}}'):
+                p.write_text(text, encoding="utf-8")
+                with self.assertRaises(SystemExit, msg=text):
+                    _net.load_config(p)
+            with self.assertRaises(SystemExit):
+                _net.load_config(Path(d) / "missing.json")
 
     def test_every_curl_call_checks_its_url(self):
         for f in self.SCRIPTS.glob("*.py"):

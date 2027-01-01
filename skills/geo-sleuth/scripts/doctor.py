@@ -40,6 +40,8 @@ SERVICES = {
     "Mojeek": "https://www.mojeek.com/",
     "Nominatim": "https://nominatim.openstreetmap.org/status",
     "Photon": "https://photon.komoot.io/api/?q=London&limit=1",
+    "Wikimedia Commons": "https://commons.wikimedia.org/w/api.php?action=query&meta=siteinfo&format=json",
+    "Openverse": "https://api.openverse.org/v1/images/?q=hotel&page_size=1",
     "Google satellite tiles": "https://mt1.google.com/vt/lyrs=s&x=0&y=0&z=0",
     "Overpass (UK and Ireland)": "https://overpass.atownsend.org.uk/api/status",
     "Overpass (Germany)": "https://overpass-api.de/api/status",
@@ -136,7 +138,7 @@ def diagnose(network: bool, proxy: str | None) -> dict:
     except OSError:
         rows.append(check("Working directory", "FAIL", "Cannot write here.", "Run from a writable folder."))
     data = Path(__file__).resolve().parent.parent / "data"
-    names = ("calling_codes", "driving_side", "territories", "country_names")
+    names = ("calling_codes", "driving_side", "territories", "country_names", "country_standards", "gs1_prefixes")
     bad = []
     for name in names:
         try:
